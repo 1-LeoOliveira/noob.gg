@@ -9,9 +9,19 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
+model User {
+  id           String    @id @default(cuid())
+  username     String    @unique
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  profiles     Profile[]
+}
+
 model Profile {
   id                  String     @id @default(cuid())
-  username            String     @unique
+  userId              String
+  user                User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  username            String
   fullName            String?
   profilePicUrl       String?
   isActive            Boolean    @default(true)
@@ -19,7 +29,13 @@ model Profile {
   consecutiveFailures Int        @default(0)
   lastError           String?
   lastErrorAt         DateTime?
+  // Marcado pelo site na nuvem quando o usuario pede uma coleta (cadastro
+  // novo ou "atualizar agora"); o worker local (unico lugar que realmente
+  // acessa o Instagram) le essa fila a cada ciclo e limpa a flag depois.
+  refreshRequested    Boolean    @default(false)
   snapshots           Snapshot[]
+
+  @@unique([userId, username])
 }
 
 model Snapshot {

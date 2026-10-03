@@ -4,10 +4,9 @@
     { "source": "/health", "destination": "/api" },
     { "source": "/api/(.*)", "destination": "/api" }
   ],
-  "crons": [{ "path": "/api/cron/refresh", "schedule": "0 3 * * *" }],
   "functions": {
     "api/index.ts": {
-      "maxDuration": 60
+      "maxDuration": 30
     }
   }
 }

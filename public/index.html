@@ -3,73 +3,109 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Numero de Seguidores</title>
+  <title>FlowTrack</title>
   <link
     rel="icon"
-    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a78d6'/%3E%3Cpath d='M7 21l6-7 5 4 7-9' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Cpath d='M7 21l6-7 5 4 7-9' stroke='white' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
   />
   <link rel="stylesheet" href="/styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
 <body>
-  <div id="toast-stack" class="toast-stack"></div>
+  <div id="auth-gate" class="auth-gate" hidden>
+    <div class="auth-card">
+      <div class="brand auth-brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 17l5-6 4 3 6-8" />
+          </svg>
+        </div>
+        <div>
+          <h1>FlowTrack</h1>
+          <p class="subtitle">Acompanhamento inteligente de seguidores do Instagram</p>
+        </div>
+      </div>
 
-  <div class="container">
-    <header>
-      <h1>Numero de Seguidores</h1>
-      <p class="subtitle">Acompanhamento diario de seguidores do Instagram</p>
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" data-auth-tab="login">Entrar</button>
+        <button type="button" class="auth-tab" data-auth-tab="register">Criar conta</button>
+      </div>
+
+      <div id="auth-error" class="error-banner" hidden></div>
+
+      <form id="login-form" class="auth-form">
+        <label>Usuario</label>
+        <input id="login-username" type="text" autocomplete="username" required />
+        <label>Senha</label>
+        <input id="login-password" type="password" autocomplete="current-password" required />
+        <button id="login-button" type="submit">Entrar</button>
+      </form>
+
+      <form id="register-form" class="auth-form" hidden>
+        <label>Usuario</label>
+        <input id="register-username" type="text" autocomplete="username" placeholder="3-30 caracteres" required />
+        <label>Senha</label>
+        <input id="register-password" type="password" autocomplete="new-password" placeholder="minimo 6 caracteres" required />
+        <button id="register-button" type="submit">Criar conta</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-root" class="container" hidden>
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 17l5-6 4 3 6-8" />
+          </svg>
+        </div>
+        <div>
+          <h1>FlowTrack</h1>
+          <p class="subtitle">Acompanhamento inteligente de seguidores do Instagram</p>
+        </div>
+      </div>
+      <button id="logout-button" type="button" class="secondary-btn" title="Sair da conta">Sair</button>
+      <div id="summary-bar" class="summary-bar" hidden>
+        <div class="summary-item">
+          <span class="summary-value" id="summary-profiles">0</span>
+          <span class="summary-label">perfis</span>
+        </div>
+        <div class="summary-divider"></div>
+        <div class="summary-item" title="Marque a caixinha nos cards para somar os seguidores deles">
+          <span class="summary-value" id="summary-followers">—</span>
+          <span class="summary-label" id="summary-followers-label">selecione p/ somar</span>
+        </div>
+      </div>
     </header>
 
-    <div id="stats-row" class="stats-row" hidden></div>
+    <div id="toast-stack" class="toast-stack"></div>
+    <div id="error-banner" class="error-banner" hidden></div>
 
-    <form id="apikey-form" class="apikey-form" hidden>
-      <label for="apikey-input">API key</label>
-      <input id="apikey-input" type="password" placeholder="cole sua API_KEY aqui" autocomplete="off" />
-      <button id="apikey-button" type="submit">Salvar</button>
-    </form>
-    <button id="apikey-toggle" type="button" class="apikey-toggle" hidden>trocar API key</button>
-
-    <form id="add-form" class="add-form">
-      <input id="username-input" type="text" placeholder="usuario_do_instagram" autocomplete="off" required />
-      <button id="add-button" type="submit">Adicionar</button>
-    </form>
-
-    <div class="toolbar">
-      <input id="search-input" type="search" placeholder="Buscar por usuario..." autocomplete="off" />
-      <select id="sort-select">
-        <option value="createdAt-desc">Mais recentes</option>
-        <option value="followers-desc">Mais seguidores</option>
-        <option value="followers-asc">Menos seguidores</option>
-        <option value="delta-desc">Maior crescimento</option>
-        <option value="delta-asc">Maior queda</option>
-        <option value="username-asc">Nome (A-Z)</option>
-      </select>
-    </div>
-
-    <div id="compare-bar" class="compare-bar" hidden>
-      <span id="compare-count">0 selecionados</span>
-      <div style="display: flex; gap: 8px">
-        <button id="compare-button" type="button" class="secondary">Comparar</button>
-        <button id="compare-clear" type="button" class="secondary">Limpar</button>
+    <section class="add-card">
+      <div class="add-card-text">
+        <h2>Adicionar perfil</h2>
+        <p>Informe o usuario do Instagram que voce quer acompanhar.</p>
       </div>
-    </div>
+      <form id="add-form" class="add-form">
+        <div class="input-prefix">
+          <span>@</span>
+          <input id="username-input" type="text" placeholder="usuario_do_instagram" autocomplete="off" required />
+        </div>
+        <button id="add-button" type="submit">Adicionar</button>
+      </form>
+    </section>
 
     <div id="empty-state" class="empty-state" hidden>
       Nenhum perfil cadastrado ainda. Adicione um usuario do Instagram acima.
     </div>
 
-    <div id="skeleton" class="profiles-grid" hidden>
-      <div class="skeleton-card">
-        <div class="skeleton-bar" style="width: 44px; height: 44px; border-radius: 50%; margin-bottom: 14px"></div>
-        <div class="skeleton-bar" style="width: 70%; height: 16px; margin-bottom: 10px"></div>
-        <div class="skeleton-bar" style="width: 40%; height: 26px; margin-bottom: 14px"></div>
-        <div class="skeleton-bar" style="width: 100%; height: 40px"></div>
-      </div>
-      <div class="skeleton-card">
-        <div class="skeleton-bar" style="width: 44px; height: 44px; border-radius: 50%; margin-bottom: 14px"></div>
-        <div class="skeleton-bar" style="width: 70%; height: 16px; margin-bottom: 10px"></div>
-        <div class="skeleton-bar" style="width: 40%; height: 26px; margin-bottom: 14px"></div>
-        <div class="skeleton-bar" style="width: 100%; height: 40px"></div>
+    <div id="toolbar" class="toolbar" hidden>
+      <div class="search-box">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7" />
+          <path d="M21 21l-4.3-4.3" />
+        </svg>
+        <input id="search-input" type="text" placeholder="Buscar perfil..." autocomplete="off" />
       </div>
     </div>
 
@@ -80,17 +116,35 @@
     <div class="modal-content">
       <div class="modal-header">
         <h2 id="history-title">Historico</h2>
-        <select id="days-select">
-          <option value="7">7 dias</option>
-          <option value="30" selected>30 dias</option>
-          <option value="90">90 dias</option>
-          <option value="365">1 ano</option>
+        <div class="chart-type-toggle" role="group">
+          <button type="button" class="chart-type-btn active" data-chart-type="line">Linha</button>
+          <button type="button" class="chart-type-btn" data-chart-type="bar">Colunas</button>
+          <button type="button" class="chart-type-btn" data-chart-type="table">Tabela</button>
+        </div>
+        <select id="range-select">
+          <option value="30m">Ultimos 30 min</option>
+          <option value="1h">Ultima 1 hora</option>
+          <option value="24h" selected>Ultimas 24 horas</option>
+          <option value="7d">Ultimos 7 dias</option>
         </select>
-        <button id="csv-button" type="button" class="secondary">Baixar CSV</button>
         <button id="close-modal" class="close-btn" type="button">Fechar</button>
       </div>
+      <p id="history-count" class="history-count"></p>
       <canvas id="history-chart" height="110"></canvas>
-      <div id="modal-legend" class="modal-legend" hidden></div>
+      <div id="chart-empty-state" class="chart-empty-state" hidden></div>
+      <div id="table-wrap" class="table-wrap" hidden>
+        <table id="history-table">
+          <thead>
+            <tr>
+              <th>Data/hora</th>
+              <th>Seguidores</th>
+              <th>Variacao</th>
+            </tr>
+          </thead>
+          <tbody id="history-table-body"></tbody>
+        </table>
+      </div>
+      <div id="stats-grid" class="stats-grid"></div>
     </div>
   </div>
 

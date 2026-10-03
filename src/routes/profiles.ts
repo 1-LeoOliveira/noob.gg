@@ -3,18 +3,30 @@ import {
   addProfile,
   getProfileHistory,
   InvalidUsernameError,
-  ListProfilesOptions,
   listProfiles,
-  refreshAllProfiles,
-  refreshProfile,
   removeProfile,
-  snapshotsToCsv,
+  requestRefresh,
 } from "../services/profileService";
 import { InstagramNotFoundError, InstagramRateLimitError } from "../scraper/instagram";
+import { requireAuth } from "./auth";
 
 export const profilesRouter = Router();
 
-const MAX_HISTORY_DAYS = 365;
+profilesRouter.use(requireAuth);
+
+function userId(req: Request): string {
+  return (req as Request & { userId: string }).userId;
+}
+
+// Janelas de tempo oferecidas no historico, em minutos, e o tamanho de cada
+// "vela" (candlestick) nessa janela - ex.: em 24h faz sentido uma vela por
+// hora; em 7 dias, uma vela por dia.
+const RANGES: Record<string, { minutes: number; bucketMinutes: number }> = {
+  "30m": { minutes: 30, bucketMinutes: 30 },
+  "1h": { minutes: 60, bucketMinutes: 30 },
+  "24h": { minutes: 24 * 60, bucketMinutes: 60 },
+  "7d": { minutes: 7 * 24 * 60, bucketMinutes: 24 * 60 },
+};
 
 function handleScraperError(err: unknown, res: Response) {
   if (err instanceof InvalidUsernameError) {
@@ -29,25 +41,16 @@ function handleScraperError(err: unknown, res: Response) {
   return res.status(502).json({ error: err instanceof Error ? err.message : "Erro desconhecido" });
 }
 
-function parseDays(raw: unknown): number {
-  const n = Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return 30;
-  return Math.min(Math.trunc(n), MAX_HISTORY_DAYS);
-}
-
-const SORT_VALUES = ["username", "followers", "delta", "createdAt"] as const;
-const ORDER_VALUES = ["asc", "desc"] as const;
-
-function parseListOptions(query: Request["query"]): ListProfilesOptions {
-  const q = typeof query.q === "string" && query.q.trim() ? query.q.trim() : undefined;
-  const sort = SORT_VALUES.find((v) => v === query.sort);
-  const order = ORDER_VALUES.find((v) => v === query.order);
-  return { q, sort, order };
+function parseRange(raw: unknown): { minutes: number; bucketMinutes: number } {
+  if (typeof raw === "string" && raw in RANGES) {
+    return RANGES[raw];
+  }
+  return RANGES["24h"];
 }
 
 // Encaminha rejeicoes de handlers async para o error-handling middleware do
-// Express (server.ts), em vez de virar uma unhandled promise rejection que
-// derruba o processo inteiro.
+// Express, em vez de virar uma unhandled promise rejection que derruba o
+// processo inteiro.
 function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) {
   return (req: Request, res: Response, next: NextFunction) => {
     fn(req, res, next).catch(next);
@@ -64,7 +67,7 @@ profilesRouter.post(
     }
 
     try {
-      const profile = await addProfile(username);
+      const profile = await addProfile(userId(req), username);
       res.status(201).json(profile);
     } catch (err) {
       handleScraperError(err, res);
@@ -72,57 +75,40 @@ profilesRouter.post(
   })
 );
 
-// GET /api/profiles?q=busca&sort=followers|username|delta|createdAt&order=asc|desc
+// GET /api/profiles
 profilesRouter.get(
   "/",
   asyncHandler(async (req, res) => {
-    const profiles = await listProfiles(parseListOptions(req.query));
+    const profiles = await listProfiles(userId(req));
     res.json(profiles);
   })
 );
 
-// GET /api/profiles/:username/history?days=30[&format=csv]
+// GET /api/profiles/:username/history?range=30m|1h|24h|7d
 profilesRouter.get(
   "/:username/history",
   asyncHandler(async (req, res) => {
-    const days = parseDays(req.query.days);
-    const result = await getProfileHistory(req.params.username, days);
+    const { minutes, bucketMinutes } = parseRange(req.query.range);
+    const result = await getProfileHistory(userId(req), req.params.username, minutes, bucketMinutes);
     if (!result) {
       return res.status(404).json({ error: "Perfil nao cadastrado." });
     }
-
-    if (req.query.format === "csv") {
-      res.setHeader("Content-Type", "text/csv; charset=utf-8");
-      res.setHeader(
-        "Content-Disposition",
-        `attachment; filename="${result.profile.username}-historico.csv"`
-      );
-      return res.send(snapshotsToCsv(result.snapshots));
-    }
-
     res.json(result);
   })
 );
 
 // POST /api/profiles/:username/refresh
+// Na nuvem, so marca o pedido (o worker local atende no proximo ciclo). Local,
+// faz a coleta na hora, como sempre.
 profilesRouter.post(
   "/:username/refresh",
   asyncHandler(async (req, res) => {
     try {
-      const snapshot = await refreshProfile(req.params.username);
-      res.json(snapshot);
+      const result = await requestRefresh(userId(req), req.params.username);
+      res.json(result);
     } catch (err) {
       handleScraperError(err, res);
     }
-  })
-);
-
-// POST /api/profiles/refresh-all
-profilesRouter.post(
-  "/refresh-all",
-  asyncHandler(async (_req, res) => {
-    const results = await refreshAllProfiles();
-    res.json(results);
   })
 );
 
@@ -130,7 +116,7 @@ profilesRouter.post(
 profilesRouter.delete(
   "/:username",
   asyncHandler(async (req, res) => {
-    const removed = await removeProfile(req.params.username);
+    const removed = await removeProfile(userId(req), req.params.username);
     if (!removed) {
       return res.status(404).json({ error: "Perfil nao cadastrado." });
     }

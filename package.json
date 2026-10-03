@@ -1,5 +1,5 @@
 {
-  "name": "numero-de-seguidores",
+  "name": "flowtrack",
   "version": "1.0.0",
   "description": "API que acompanha o numero de seguidores de perfis do Instagram a cada 24 horas",
   "main": "dist/index.js",
@@ -16,30 +16,29 @@
   "dependencies": {
     "@neondatabase/serverless": "^0.10.4",
     "@prisma/adapter-neon": "^5.22.0",
-    "@prisma/client": "^5.19.1",
+    "@prisma/client": "^5.22.0",
     "axios": "^1.7.7",
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.3",
     "node-cron": "^3.0.3",
-    "ws": "^8.21.3"
+    "ws": "^8.22.0"
   },
   "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^20.14.15",
     "@types/node-cron": "^3.0.11",
-    "@types/supertest": "^7.2.1",
-    "@types/ws": "^8.18.1",
-    "prisma": "^5.19.1",
-    "supertest": "^7.2.2",
+    "@types/ws": "^8.18.2",
+    "prisma": "^5.22.0",
     "ts-node-dev": "^2.0.0",
     "typescript": "^5.5.4",
     "vitest": "^4.1.11"
-  },
-  "allowScripts": {
-    "@prisma/client": true,
-    "@prisma/engines": true,
-    "prisma": true
   }
 }

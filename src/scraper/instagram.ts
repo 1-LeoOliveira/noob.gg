@@ -98,8 +98,25 @@ async function fetchViaWebProfileInfo(username: string): Promise<InstagramProfil
 async function fetchViaHtmlFallback(username: string): Promise<InstagramProfileStats> {
   const url = `https://www.instagram.com/${encodeURIComponent(username)}/`;
 
+  // O Instagram serve so a casca vazia do app (sem dados) pra requisicoes que
+  // nao parecem vir de um navegador de verdade navegando ate a pagina - os
+  // headers sec-fetch-*/sec-ch-ua abaixo sao o que faz a diferenca. Pede o
+  // conteudo em ingles para manter o parsing abaixo previsivel (o Instagram
+  // localiza "Followers" para "seguidores" etc. conforme o Accept-Language).
   const response = await axios.get(url, {
-    headers: { "User-Agent": USER_AGENT, "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8" },
+    headers: {
+      "User-Agent": USER_AGENT,
+      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.9",
+      "sec-ch-ua": '"Chromium";v="126", "Not.A/Brand";v="8"',
+      "sec-ch-ua-mobile": "?0",
+      "sec-ch-ua-platform": '"Windows"',
+      "sec-fetch-dest": "document",
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-site": "none",
+      "sec-fetch-user": "?1",
+      "upgrade-insecure-requests": "1",
+    },
     timeout: 15000,
     validateStatus: () => true,
   });
@@ -115,6 +132,14 @@ async function fetchViaHtmlFallback(username: string): Promise<InstagramProfileS
   }
 
   const html: string = response.data;
+
+  const embedded = extractEmbeddedProfileJson(html);
+  if (embedded) {
+    return embedded;
+  }
+
+  // Ultimo recurso: extrai da meta tag og:description. Menos preciso
+  // (numeros grandes vem abreviados, ex: "85K Followers").
   const match = html.match(
     /<meta property="og:description" content="([\d.,]+)\s*(\w+)?[^"]*Followers[^"]*"/i
   );
@@ -135,6 +160,65 @@ async function fetchViaHtmlFallback(username: string): Promise<InstagramProfileS
     following: 0,
     posts: 0,
   };
+}
+
+// A pagina publica do perfil embute os dados exatos (sem precisar de login)
+// num bloco JSON interno de pre-carregamento (Relay/GraphQL), algo como:
+// "xig_user_by_username":{"username":"...","follower_count":85101,...}.
+// Extrai esse objeto balanceando chaves, ja que ele tem campos aninhados e
+// nao da pra isolar so com uma regex simples.
+function extractEmbeddedProfileJson(html: string): InstagramProfileStats | null {
+  const marker = '"xig_user_by_username":{';
+  const markerIdx = html.indexOf(marker);
+  if (markerIdx === -1) return null;
+
+  const start = markerIdx + marker.length - 1; // posicao do "{" de abertura
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  let end = -1;
+
+  for (let i = start; i < html.length; i++) {
+    const c = html[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (c === "\\") {
+      escape = true;
+      continue;
+    }
+    if (c === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+    if (c === "{") depth++;
+    if (c === "}") {
+      depth--;
+      if (depth === 0) {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+
+  if (end === -1) return null;
+
+  try {
+    const obj = JSON.parse(html.slice(start, end));
+    if (typeof obj.follower_count !== "number") return null;
+    return {
+      username: obj.username,
+      fullName: obj.full_name ?? null,
+      profilePicUrl: obj.profile_pic_url ?? null,
+      followers: obj.follower_count,
+      following: obj.following_count ?? 0,
+      posts: obj.all_media_count ?? 0,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function parseAbbreviatedNumber(raw: string): number {

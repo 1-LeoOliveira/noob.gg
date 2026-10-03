@@ -3,8 +3,9 @@ import { PrismaNeon } from "@prisma/adapter-neon";
 import { PrismaClient } from "@prisma/client";
 import ws from "ws";
 
-// Driver adapter em vez do query engine nativo (binario .so): elimina os
-// problemas de empacotamento desse binario em funcoes serverless (Vercel).
+// Driver adapter em vez do query engine nativo (binario .so): evita os
+// problemas de empacotamento desse binario em funcao serverless (Vercel) e
+// funciona igual rodando local.
 neonConfig.webSocketConstructor = ws;
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };

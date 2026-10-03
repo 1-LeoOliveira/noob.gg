@@ -1,234 +1,157 @@
 const API_BASE = "/api/profiles";
-const API_KEY_STORAGE = "followtrack_api_key";
+const AUTH_BASE = "/api/auth";
 
-// Paleta categorica validada (ordem fixa, nao ciclar) - usada no modo de
-// comparar varios perfis. Cada perfil mantem a mesma cor pela sessao.
-// Conjuntos claro/escuro validados separadamente (ver scripts/validate_palette.js).
-const CATEGORICAL_LIGHT = [
-  "#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948",
-];
-const CATEGORICAL_DARK = [
-  "#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767",
-];
-
-function isDarkMode() {
-  const stamped = document.documentElement.getAttribute("data-theme");
-  if (stamped === "dark") return true;
-  if (stamped === "light") return false;
-  return window.matchMedia("(prefers-color-scheme: dark)").matches;
-}
-
-function categoricalColors() {
-  return isDarkMode() ? CATEGORICAL_DARK : CATEGORICAL_LIGHT;
-}
-
-const root = getComputedStyle(document.documentElement);
-function cssVar(name) {
-  return root.getPropertyValue(name).trim();
-}
-
-// DOM refs
-const toastStack = document.getElementById("toast-stack");
-const statsRow = document.getElementById("stats-row");
-
-const apikeyForm = document.getElementById("apikey-form");
-const apikeyInput = document.getElementById("apikey-input");
-const apikeyToggle = document.getElementById("apikey-toggle");
+const authGate = document.getElementById("auth-gate");
+const appRoot = document.getElementById("app-root");
+const authError = document.getElementById("auth-error");
+const authTabs = document.querySelectorAll(".auth-tab");
+const loginForm = document.getElementById("login-form");
+const registerForm = document.getElementById("register-form");
+const logoutButton = document.getElementById("logout-button");
 
 const form = document.getElementById("add-form");
 const usernameInput = document.getElementById("username-input");
 const addButton = document.getElementById("add-button");
-
-const searchInput = document.getElementById("search-input");
-const sortSelect = document.getElementById("sort-select");
-
-const compareBar = document.getElementById("compare-bar");
-const compareCount = document.getElementById("compare-count");
-const compareButton = document.getElementById("compare-button");
-const compareClear = document.getElementById("compare-clear");
-
 const profilesContainer = document.getElementById("profiles");
 const emptyState = document.getElementById("empty-state");
-const skeleton = document.getElementById("skeleton");
+const errorBanner = document.getElementById("error-banner");
+const toastStack = document.getElementById("toast-stack");
+
+const toolbar = document.getElementById("toolbar");
+const searchInput = document.getElementById("search-input");
+
+const summaryBar = document.getElementById("summary-bar");
+const summaryProfiles = document.getElementById("summary-profiles");
+const summaryFollowers = document.getElementById("summary-followers");
+const summaryFollowersLabel = document.getElementById("summary-followers-label");
 
 const historyModal = document.getElementById("history-modal");
 const historyTitle = document.getElementById("history-title");
+const historyCount = document.getElementById("history-count");
 const historyCanvas = document.getElementById("history-chart");
-const modalLegend = document.getElementById("modal-legend");
+const chartEmptyState = document.getElementById("chart-empty-state");
+const tableWrap = document.getElementById("table-wrap");
+const historyTableBody = document.getElementById("history-table-body");
+const statsGrid = document.getElementById("stats-grid");
 const closeModalBtn = document.getElementById("close-modal");
-const daysSelect = document.getElementById("days-select");
-const csvButton = document.getElementById("csv-button");
+const rangeSelect = document.getElementById("range-select");
+const chartTypeButtons = document.querySelectorAll(".chart-type-btn");
 
 let chartInstance = null;
 let currentHistoryUsername = null;
-let compareUsernames = null; // array quando o modal esta em modo de comparacao
+let currentChartType = "line";
+let lastHistoryData = null;
+let allProfiles = [];
+const selectedUsernames = new Set();
 const sparklineCharts = new Map();
-const selectedForCompare = new Set();
 
 const numberFormatter = new Intl.NumberFormat("pt-BR");
-const percentFormatter = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2, minimumFractionDigits: 0 });
+const percentFormatter = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
+const signedFormatter = (n) => (n > 0 ? "+" : "") + formatNumber(Math.round(n));
+const signedPercent = (n) => (n > 0 ? "+" : "") + percentFormatter.format(n) + "%";
 
 function formatNumber(n) {
   return numberFormatter.format(n);
-}
-
-function formatPercent(n) {
-  return percentFormatter.format(n) + "%";
 }
 
 function formatDate(iso) {
   return new Date(iso).toLocaleString("pt-BR");
 }
 
-// ---------- Toasts ----------
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str;
+  return div.innerHTML;
+}
 
-function showToast(message, type = "error") {
+// ---------- Avisos ----------
+
+function showToast(message, type) {
   const el = document.createElement("div");
   el.className = `toast ${type}`;
   el.textContent = message;
   toastStack.appendChild(el);
-  setTimeout(() => el.remove(), 4000);
-}
-
-function showError(message) {
-  showToast(message, "error");
+  setTimeout(() => el.remove(), 3500);
 }
 
 function showSuccess(message) {
   showToast(message, "success");
 }
 
-// ---------- API key ----------
-
-function getApiKey() {
-  try {
-    return localStorage.getItem(API_KEY_STORAGE) || "";
-  } catch {
-    return "";
-  }
+function showError(message) {
+  errorBanner.textContent = message;
+  errorBanner.hidden = false;
+  clearTimeout(showError._timer);
+  showError._timer = setTimeout(() => {
+    errorBanner.hidden = true;
+  }, 5000);
 }
 
-function setApiKey(key) {
-  try {
-    if (key) {
-      localStorage.setItem(API_KEY_STORAGE, key);
-    } else {
-      localStorage.removeItem(API_KEY_STORAGE);
-    }
-  } catch {
-    // localStorage indisponivel (ex.: navegacao privada); a chave so vale para esta pagina
-  }
+function clearError() {
+  clearTimeout(showError._timer);
+  errorBanner.hidden = true;
 }
 
-function showApiKeyForm() {
-  apikeyForm.hidden = false;
-  apikeyToggle.hidden = true;
-  apikeyInput.focus();
-}
-
-function updateApiKeyVisibility() {
-  const hasKey = Boolean(getApiKey());
-  apikeyForm.hidden = hasKey;
-  apikeyToggle.hidden = !hasKey;
-}
-
-async function apiFetch(url, options = {}) {
-  const key = getApiKey();
-  const headers = new Headers(options.headers || {});
-  if (key) {
-    headers.set("Authorization", `Bearer ${key}`);
-  }
-  const res = await fetch(url, { ...options, headers });
-  if (res.status === 401) {
-    showError("API key invalida ou ausente.");
-    showApiKeyForm();
-  }
-  return res;
-}
-
-apikeyInput.value = getApiKey();
-updateApiKeyVisibility();
-
-apikeyForm.addEventListener("submit", (e) => {
-  e.preventDefault();
-  setApiKey(apikeyInput.value.trim());
-  updateApiKeyVisibility();
-  loadProfiles();
-});
-
-apikeyToggle.addEventListener("click", showApiKeyForm);
-
-// ---------- Data loading ----------
-
-function currentQuery() {
-  const params = new URLSearchParams();
-  if (searchInput.value.trim()) params.set("q", searchInput.value.trim());
-  const [sort, order] = sortSelect.value.split("-");
-  params.set("sort", sort);
-  params.set("order", order);
-  return params.toString();
-}
+// ---------- Carregamento ----------
 
 async function loadProfiles() {
-  skeleton.hidden = profilesContainer.childElementCount > 0;
   try {
-    const res = await apiFetch(`${API_BASE}?${currentQuery()}`);
+    const res = await fetch(API_BASE);
     if (!res.ok) throw new Error("Falha ao carregar perfis.");
-    const profiles = await res.json();
-    renderStats(profiles);
-    renderProfiles(profiles);
+    allProfiles = await res.json();
+
+    // Mantem selecionados so os que ainda existem (ex.: apos remover um).
+    const stillValid = new Set(allProfiles.map((p) => p.username));
+    for (const u of [...selectedUsernames]) {
+      if (!stillValid.has(u)) selectedUsernames.delete(u);
+    }
+
+    toolbar.hidden = allProfiles.length === 0;
+    renderProfiles(filteredProfiles());
+    renderSummary();
+    clearError();
   } catch (err) {
     showError(err.message);
-  } finally {
-    skeleton.hidden = true;
   }
 }
 
-// ---------- Stats ----------
+function filteredProfiles() {
+  const q = searchInput.value.trim().toLowerCase();
+  if (!q) return allProfiles;
+  return allProfiles.filter(
+    (p) => p.username.toLowerCase().includes(q) || (p.fullName || "").toLowerCase().includes(q)
+  );
+}
 
-function renderStats(profiles) {
-  if (profiles.length === 0) {
-    statsRow.hidden = true;
-    statsRow.innerHTML = "";
+searchInput.addEventListener("input", () => {
+  renderProfiles(filteredProfiles());
+});
+
+// ---------- Resumo / selecao ----------
+
+function renderSummary() {
+  if (allProfiles.length === 0) {
+    summaryBar.hidden = true;
     return;
   }
 
-  const totalFollowers = profiles.reduce((sum, p) => sum + (p.latest?.followers ?? 0), 0);
-  const withDelta = profiles.filter((p) => typeof p.delta === "number");
-  const topGrower = withDelta.length
-    ? withDelta.reduce((best, p) => (p.delta > best.delta ? p : best))
-    : null;
-  const failing = profiles.filter((p) => p.consecutiveFailures > 0).length;
+  summaryBar.hidden = false;
+  summaryProfiles.textContent = formatNumber(allProfiles.length);
 
-  const tiles = [
-    { label: "Perfis monitorados", value: formatNumber(profiles.length) },
-    { label: "Seguidores no total", value: formatNumber(totalFollowers) },
-    topGrower && topGrower.delta !== 0
-      ? {
-          label: "Maior crescimento",
-          value: `${topGrower.delta > 0 ? "+" : ""}${formatNumber(topGrower.delta)}`,
-          sub: `@${topGrower.username}`,
-          good: topGrower.delta > 0,
-        }
-      : { label: "Maior crescimento", value: "—" },
-  ];
-
-  if (failing > 0) {
-    tiles.push({ label: "Com falha na coleta", value: formatNumber(failing) });
+  if (selectedUsernames.size === 0) {
+    summaryFollowers.textContent = "—";
+    summaryFollowersLabel.textContent = "selecione p/ somar";
+    return;
   }
 
-  statsRow.hidden = false;
-  statsRow.innerHTML = tiles
-    .map(
-      (t) => `
-      <div class="stat-tile">
-        <div class="stat-label">${escapeHtml(t.label)}</div>
-        <div class="stat-value${t.good ? " good" : ""}">${escapeHtml(t.value)}</div>
-        ${t.sub ? `<div class="stat-sub">${escapeHtml(t.sub)}</div>` : ""}
-      </div>
-    `
-    )
-    .join("");
+  const sum = allProfiles
+    .filter((p) => selectedUsernames.has(p.username))
+    .reduce((acc, p) => acc + (p.latest?.followers ?? 0), 0);
+
+  summaryFollowers.textContent = formatNumber(sum);
+  summaryFollowersLabel.textContent = `seguidores (${selectedUsernames.size} selecionado${
+    selectedUsernames.size > 1 ? "s" : ""
+  })`;
 }
 
 // ---------- Cards ----------
@@ -238,40 +161,56 @@ function renderProfiles(profiles) {
   sparklineCharts.clear();
 
   profilesContainer.innerHTML = "";
-  emptyState.hidden = profiles.length > 0;
+
+  if (allProfiles.length === 0) {
+    emptyState.hidden = false;
+    emptyState.textContent = "Nenhum perfil cadastrado ainda. Adicione um usuario do Instagram acima.";
+  } else if (profiles.length === 0) {
+    emptyState.hidden = false;
+    emptyState.textContent = "Nenhum perfil encontrado para essa busca.";
+  } else {
+    emptyState.hidden = true;
+  }
 
   for (const p of profiles) {
     const card = document.createElement("div");
     card.className = "card";
 
-    const followers = p.latest ? formatNumber(p.latest.followers) : "sem dados";
-    const updated = p.latest ? `Atualizado em ${formatDate(p.latest.fetchedAt)}` : "Ainda nao coletado";
+    const followers = p.latest ? formatNumber(p.latest.followers) : "—";
+    const updated = p.latest
+      ? `Atualizado em ${formatDate(p.latest.fetchedAt)}`
+      : p.refreshRequested
+        ? "Aguardando a primeira coleta do seu computador local..."
+        : "Ainda nao coletado";
 
     let deltaHtml = "";
     if (typeof p.delta === "number") {
       const sign = p.delta > 0 ? "+" : "";
       const cls = p.delta > 0 ? "positive" : p.delta < 0 ? "negative" : "neutral";
-      const pct = typeof p.deltaPercent === "number" ? ` (${sign}${formatPercent(p.deltaPercent)})` : "";
-      deltaHtml = `<span class="delta ${cls}">${sign}${formatNumber(p.delta)}${pct}</span>`;
+      deltaHtml = `<span class="delta ${cls}">${sign}${formatNumber(p.delta)}</span>`;
     }
+
+    const secondaryHtml = p.latest
+      ? `<div class="secondary-stats">
+           <span>Seguindo ${formatNumber(p.latest.following)}</span>
+           <span>Posts ${formatNumber(p.latest.posts)}</span>
+         </div>`
+      : "";
 
     const failureHtml =
       p.consecutiveFailures > 0
-        ? `<div class="failure-badge" title="${escapeHtml(p.lastError || "")}">
-             <span class="dot"></span>${p.consecutiveFailures} falha${p.consecutiveFailures > 1 ? "s" : ""} seguida${p.consecutiveFailures > 1 ? "s" : ""}
-           </div>`
+        ? `<div class="failure-note">${p.consecutiveFailures} falha(s) seguida(s) na coleta</div>`
         : "";
 
-    // Instagram bloqueia embutir a foto em alguns contextos (CORP/CORS);
-    // se falhar, troca por um placeholder do mesmo tamanho em vez de sumir
-    // e deslocar o layout do card.
     const avatarHtml = p.profilePicUrl
       ? `<img class="avatar" src="${p.profilePicUrl}" alt="" onerror="this.outerHTML='&lt;div class=&quot;avatar&quot;&gt;&lt;/div&gt;'" />`
       : `<div class="avatar"></div>`;
 
     card.innerHTML = `
       <div class="card-header">
-        <input type="checkbox" class="card-select" data-username="${p.username}" title="Selecionar para comparar" ${selectedForCompare.has(p.username) ? "checked" : ""} />
+        <input type="checkbox" class="card-select" data-username="${p.username}" title="Selecionar para somar" ${
+      selectedUsernames.has(p.username) ? "checked" : ""
+    } />
         ${avatarHtml}
         <div>
           <div class="username">@${escapeHtml(p.username)}</div>
@@ -282,12 +221,13 @@ function renderProfiles(profiles) {
         <span class="followers-count">${followers}</span>
         ${deltaHtml}
       </div>
+      ${secondaryHtml}
       <div class="sparkline-wrap"><canvas></canvas></div>
       <div class="updated">${updated}</div>
       ${failureHtml}
       <div class="card-actions">
-        <button type="button" class="secondary" data-action="refresh" data-username="${p.username}">Atualizar agora</button>
-        <button type="button" class="secondary" data-action="history" data-username="${p.username}">Historico</button>
+        <button type="button" data-action="refresh" data-username="${p.username}">Atualizar agora</button>
+        <button type="button" data-action="history" data-username="${p.username}">Historico</button>
         <button type="button" data-action="remove" data-username="${p.username}" class="danger">Remover</button>
       </div>
     `;
@@ -309,7 +249,7 @@ function renderSparkline(canvas, username, data) {
       datasets: [
         {
           data,
-          borderColor: cssVar("--accent"),
+          borderColor: "#4f46e5",
           borderWidth: 1.5,
           pointRadius: 0,
           fill: false,
@@ -328,13 +268,17 @@ function renderSparkline(canvas, username, data) {
   sparklineCharts.set(username, chart);
 }
 
-function escapeHtml(str) {
-  const div = document.createElement("div");
-  div.textContent = str;
-  return div.innerHTML;
-}
-
-// ---------- Card actions ----------
+profilesContainer.addEventListener("change", (e) => {
+  const checkbox = e.target.closest(".card-select");
+  if (!checkbox) return;
+  const { username } = checkbox.dataset;
+  if (checkbox.checked) {
+    selectedUsernames.add(username);
+  } else {
+    selectedUsernames.delete(username);
+  }
+  renderSummary();
+});
 
 profilesContainer.addEventListener("click", async (e) => {
   const btn = e.target.closest("button[data-action]");
@@ -346,12 +290,16 @@ profilesContainer.addEventListener("click", async (e) => {
     btn.disabled = true;
     btn.textContent = "Atualizando...";
     try {
-      const res = await apiFetch(`${API_BASE}/${encodeURIComponent(username)}/refresh`, { method: "POST" });
+      const res = await fetch(`${API_BASE}/${encodeURIComponent(username)}/refresh`, { method: "POST" });
+      const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
         throw new Error(body.error || "Falha ao atualizar.");
       }
-      showSuccess(`@${username} atualizado.`);
+      showSuccess(
+        body.requested
+          ? `Coleta de @${username} pedida - seu computador local vai buscar no proximo ciclo.`
+          : `@${username} atualizado.`
+      );
       await loadProfiles();
     } catch (err) {
       showError(err.message);
@@ -364,12 +312,11 @@ profilesContainer.addEventListener("click", async (e) => {
   if (action === "remove") {
     if (!confirm(`Parar de monitorar @${username}?`)) return;
     try {
-      const res = await apiFetch(`${API_BASE}/${encodeURIComponent(username)}`, { method: "DELETE" });
+      const res = await fetch(`${API_BASE}/${encodeURIComponent(username)}`, { method: "DELETE" });
       if (!res.ok && res.status !== 204) throw new Error("Falha ao remover.");
-      selectedForCompare.delete(username);
+      selectedUsernames.delete(username);
       showSuccess(`@${username} removido.`);
       await loadProfiles();
-      updateCompareBar();
     } catch (err) {
       showError(err.message);
     }
@@ -380,39 +327,6 @@ profilesContainer.addEventListener("click", async (e) => {
   }
 });
 
-profilesContainer.addEventListener("change", (e) => {
-  const checkbox = e.target.closest(".card-select");
-  if (!checkbox) return;
-  const { username } = checkbox.dataset;
-  if (checkbox.checked) {
-    selectedForCompare.add(username);
-  } else {
-    selectedForCompare.delete(username);
-  }
-  updateCompareBar();
-});
-
-// ---------- Compare bar ----------
-
-function updateCompareBar() {
-  const n = selectedForCompare.size;
-  compareBar.hidden = n === 0;
-  compareCount.textContent = `${n} selecionado${n === 1 ? "" : "s"}`;
-  compareButton.disabled = n < 2;
-}
-
-compareClear.addEventListener("click", () => {
-  selectedForCompare.clear();
-  document.querySelectorAll(".card-select").forEach((cb) => (cb.checked = false));
-  updateCompareBar();
-});
-
-compareButton.addEventListener("click", () => {
-  openHistory(null, Array.from(selectedForCompare));
-});
-
-// ---------- Add / search / sort ----------
-
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const username = usernameInput.value.trim().replace(/^@/, "");
@@ -421,17 +335,21 @@ form.addEventListener("submit", async (e) => {
   addButton.disabled = true;
   addButton.textContent = "Adicionando...";
   try {
-    const res = await apiFetch(API_BASE, {
+    const res = await fetch(API_BASE, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ username }),
     });
+    const body = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
       throw new Error(body.error || "Falha ao adicionar perfil.");
     }
     usernameInput.value = "";
-    showSuccess(`@${username} adicionado.`);
+    showSuccess(
+      body.refreshRequested
+        ? `@${username} adicionado - seu computador local vai buscar os dados no proximo ciclo.`
+        : `@${username} adicionado.`
+    );
     await loadProfiles();
   } catch (err) {
     showError(err.message);
@@ -441,65 +359,64 @@ form.addEventListener("submit", async (e) => {
   }
 });
 
-let searchDebounce;
-searchInput.addEventListener("input", () => {
-  clearTimeout(searchDebounce);
-  searchDebounce = setTimeout(loadProfiles, 300);
-});
+// ---------- Historico ----------
 
-sortSelect.addEventListener("change", loadProfiles);
-
-// ---------- History modal ----------
-
-async function openHistory(username, usernames) {
-  compareUsernames = usernames && usernames.length ? usernames : null;
+async function openHistory(username) {
   currentHistoryUsername = username;
-
-  if (compareUsernames) {
-    historyTitle.textContent = `Comparando ${compareUsernames.length} perfis`;
-    csvButton.hidden = true;
-  } else {
-    historyTitle.textContent = `Historico de @${username}`;
-    csvButton.hidden = false;
-  }
-
+  historyTitle.textContent = `Historico de @${username}`;
+  currentChartType = "line";
+  chartTypeButtons.forEach((b) => b.classList.toggle("active", b.dataset.chartType === "line"));
   historyModal.hidden = false;
   await loadHistory();
 }
 
-async function fetchHistory(username, days) {
-  const res = await apiFetch(`${API_BASE}/${encodeURIComponent(username)}/history?days=${days}`);
-  if (!res.ok) throw new Error(`Falha ao carregar historico de @${username}.`);
-  const { snapshots } = await res.json();
-  return snapshots;
-}
-
 async function loadHistory() {
-  const days = daysSelect.value;
+  if (!currentHistoryUsername) return;
+  const range = rangeSelect.value;
   try {
-    if (compareUsernames) {
-      const results = await Promise.all(compareUsernames.map((u) => fetchHistory(u, days)));
-      renderCompareChart(compareUsernames, results);
-    } else {
-      if (!currentHistoryUsername) return;
-      const snapshots = await fetchHistory(currentHistoryUsername, days);
-      renderChart(snapshots);
-    }
+    const res = await fetch(
+      `${API_BASE}/${encodeURIComponent(currentHistoryUsername)}/history?range=${range}`
+    );
+    if (!res.ok) throw new Error("Falha ao carregar historico.");
+    lastHistoryData = await res.json();
+    const n = lastHistoryData.snapshots.length;
+    historyCount.textContent =
+      n === 0 ? "Nenhuma coleta nesse periodo." : `${n} coleta${n > 1 ? "s" : ""} nesse periodo.`;
+    renderActiveChart();
+    renderStats(lastHistoryData.stats);
   } catch (err) {
     showError(err.message);
   }
 }
 
-function labelsFor(snapshots) {
-  return snapshots.map((s) =>
-    new Date(s.fetchedAt).toLocaleString("pt-BR", {
-      day: "2-digit",
-      month: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-    })
-  );
+function renderActiveChart() {
+  if (!lastHistoryData) return;
+  destroyChart();
+  tableWrap.hidden = true;
+  historyCanvas.hidden = false;
+  chartEmptyState.hidden = true;
+
+  if (currentChartType === "table") {
+    historyCanvas.hidden = true;
+    tableWrap.hidden = false;
+    renderTable(lastHistoryData.snapshots);
+    return;
+  }
+
+  if (currentChartType === "bar") {
+    renderBarChart(lastHistoryData.candles);
+  } else {
+    renderLineChart(lastHistoryData.snapshots, lastHistoryData.stats);
+  }
 }
+
+chartTypeButtons.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    currentChartType = btn.dataset.chartType;
+    chartTypeButtons.forEach((b) => b.classList.toggle("active", b === btn));
+    renderActiveChart();
+  });
+});
 
 function destroyChart() {
   if (chartInstance) {
@@ -508,127 +425,333 @@ function destroyChart() {
   }
 }
 
-function renderChart(snapshots) {
-  modalLegend.hidden = true;
-  modalLegend.innerHTML = "";
-  destroyChart();
+function showEmptyChartState(message) {
+  historyCanvas.hidden = true;
+  chartEmptyState.hidden = false;
+  chartEmptyState.textContent = message;
+}
 
-  if (snapshots.length === 0) return;
-
-  chartInstance = new Chart(historyCanvas, {
-    type: "line",
-    data: {
-      labels: labelsFor(snapshots),
-      datasets: [
-        {
-          label: "Seguidores",
-          data: snapshots.map((s) => s.followers),
-          borderColor: cssVar("--accent"),
-          backgroundColor: cssVar("--accent") + "26",
-          fill: true,
-          tension: 0.3,
-          pointRadius: 3,
-        },
-      ],
-    },
-    options: {
-      responsive: true,
-      plugins: { legend: { display: false } },
-      scales: {
-        y: { ticks: { callback: (v) => formatNumber(v) } },
-      },
-    },
+// Formata o rotulo de um ponto/periodo no eixo X dos graficos, de acordo com
+// a janela escolhida: buckets diarios (7d) so precisam da data; janelas
+// curtas (30min/1h) so precisam da hora, ja que a data seria redundante.
+function formatAxisLabel(iso) {
+  const d = new Date(iso);
+  if (rangeSelect.value === "7d") {
+    return d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit" });
+  }
+  const shortRange = rangeSelect.value === "30m" || rangeSelect.value === "1h";
+  return d.toLocaleString("pt-BR", {
+    ...(shortRange ? {} : { day: "2-digit", month: "2-digit" }),
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 
-function renderCompareChart(usernames, seriesList) {
-  destroyChart();
+function renderLineChart(snapshots, stats) {
+  if (snapshots.length < 2) {
+    showEmptyChartState(
+      snapshots.length === 0
+        ? "Sem coletas nesse periodo ainda."
+        : "So ha 1 coleta nesse periodo - nao da pra tracar uma linha. Tente uma janela maior (ex.: 24 horas)."
+    );
+    return;
+  }
 
-  const colors = categoricalColors();
-  const allLabels = seriesList
-    .flatMap((s) => s.map((snap) => snap.fetchedAt))
-    .sort();
-  const uniqueLabels = [...new Set(allLabels)];
-  const labels = uniqueLabels.map((iso) =>
-    new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
-  );
+  const labels = snapshots.map((s) => formatAxisLabel(s.fetchedAt));
 
-  const datasets = usernames.map((username, i) => {
-    const color = colors[i % colors.length];
-    const byTime = new Map(seriesList[i].map((s) => [s.fetchedAt, s.followers]));
-    return {
-      label: `@${username}`,
-      data: uniqueLabels.map((iso) => byTime.get(iso) ?? null),
-      borderColor: color,
-      backgroundColor: color,
-      spanGaps: true,
-      fill: false,
+  const datasets = [
+    {
+      label: "Seguidores",
+      data: snapshots.map((s) => s.followers),
+      borderColor: "#4f46e5",
+      backgroundColor: "rgba(79, 70, 229, 0.15)",
+      fill: true,
       tension: 0.3,
-      pointRadius: 2,
-    };
-  });
+      pointRadius: 3,
+      order: 1,
+    },
+  ];
+
+  // Linha de tendencia (regressao linear) sobreposta, so quando ha dado
+  // suficiente para ela significar algo e nao for so uma reta horizontal.
+  if (stats?.trendLine && snapshots.length >= 3) {
+    datasets.push({
+      label: "Tendencia",
+      data: [stats.trendLine.start, ...Array(snapshots.length - 2).fill(null), stats.trendLine.end],
+      borderColor: "#9ca3af",
+      borderDash: [6, 4],
+      borderWidth: 1.5,
+      pointRadius: 0,
+      fill: false,
+      spanGaps: true,
+      order: 0,
+    });
+  }
 
   chartInstance = new Chart(historyCanvas, {
     type: "line",
     data: { labels, datasets },
     options: {
       responsive: true,
-      plugins: { legend: { display: false } },
+      plugins: { legend: { display: datasets.length > 1 } },
       scales: {
         y: { ticks: { callback: (v) => formatNumber(v) } },
       },
     },
   });
+}
 
-  modalLegend.hidden = false;
-  modalLegend.innerHTML = usernames
+// Desenha o valor de cada coluna acima (crescimento) ou abaixo (queda) dela,
+// direto no canvas - assim um print da tela ja mostra os numeros, sem
+// precisar passar o mouse em cima (tooltip nao aparece em screenshot).
+const barValueLabelsPlugin = {
+  id: "barValueLabels",
+  afterDatasetsDraw(chart) {
+    const meta = chart.getDatasetMeta(0);
+    if (!meta) return;
+    const { ctx } = chart;
+    const values = chart.data.datasets[0].data;
+
+    ctx.save();
+    ctx.font = "bold 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.textAlign = "center";
+
+    meta.data.forEach((bar, index) => {
+      const value = values[index];
+      ctx.fillStyle = value > 0 ? "#16a34a" : value < 0 ? "#dc2626" : "#6b7280";
+      ctx.fillText(signedFormatter(value), bar.x, value >= 0 ? bar.y - 8 : bar.y + 16);
+    });
+
+    ctx.restore();
+  },
+};
+
+function renderBarChart(candles) {
+  if (!candles || candles.length < 2) {
+    showEmptyChartState(
+      !candles || candles.length === 0
+        ? "Sem coletas nesse periodo ainda."
+        : "So ha 1 ponto nesse periodo - nao da pra calcular variacao entre dois momentos. Tente uma janela maior (ex.: 24 horas)."
+    );
+    return;
+  }
+
+  // Cada coluna mostra a variacao de um periodo para o seguinte (fechamento
+  // contra o fechamento anterior) - nao a variacao dentro do proprio bucket,
+  // que fica sempre zero quando so ha 1 coleta por hora/dia (ex.: janelas de
+  // 30min/1h, onde a coleta roda a cada 30 min e cada bucket tem 1 ponto so).
+  const changes = [];
+  const labels = [];
+  for (let i = 1; i < candles.length; i++) {
+    changes.push(candles[i].close - candles[i - 1].close);
+    labels.push(formatAxisLabel(candles[i].periodStart));
+  }
+
+  chartInstance = new Chart(historyCanvas, {
+    type: "bar",
+    data: {
+      labels,
+      datasets: [
+        {
+          label: "Variacao no periodo",
+          data: changes,
+          backgroundColor: changes.map((v) => (v > 0 ? "rgba(22, 163, 74, 0.75)" : v < 0 ? "rgba(220, 38, 38, 0.75)" : "rgba(107, 114, 128, 0.5)")),
+          borderRadius: 4,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      layout: { padding: { top: 26, bottom: 16 } },
+      plugins: { legend: { display: false } },
+      scales: {
+        y: { beginAtZero: true, ticks: { callback: (v) => signedFormatter(v) } },
+      },
+    },
+    plugins: [barValueLabelsPlugin],
+  });
+}
+
+function renderTable(snapshots) {
+  if (snapshots.length === 0) {
+    historyTableBody.innerHTML = `<tr><td colspan="3">Sem coletas nesse periodo ainda.</td></tr>`;
+    return;
+  }
+
+  // Mais recente primeiro, com a variacao em relacao a coleta anterior.
+  const rows = [...snapshots].reverse();
+  historyTableBody.innerHTML = rows
+    .map((s, i) => {
+      const previous = rows[i + 1];
+      const delta = previous ? s.followers - previous.followers : null;
+      const deltaHtml =
+        delta === null
+          ? "—"
+          : `<span style="color:${delta > 0 ? "#16a34a" : delta < 0 ? "#dc2626" : "inherit"}">${signedFormatter(delta)}</span>`;
+      return `
+        <tr>
+          <td>${formatDate(s.fetchedAt)}</td>
+          <td>${formatNumber(s.followers)}</td>
+          <td>${deltaHtml}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
+function renderStats(stats) {
+  if (!stats || stats.dataPoints < 2) {
+    statsGrid.innerHTML = "";
+    return;
+  }
+
+  const changeClass = stats.absoluteChange > 0 ? "positive" : stats.absoluteChange < 0 ? "negative" : "";
+  const trendClass = stats.trendPerHour > 0 ? "positive" : stats.trendPerHour < 0 ? "negative" : "";
+
+  const tiles = [
+    { label: "Variacao no periodo", value: signedFormatter(stats.absoluteChange), cls: changeClass },
+    {
+      label: "Variacao %",
+      value: stats.percentChange === null ? "—" : signedPercent(stats.percentChange),
+      cls: changeClass,
+    },
+    { label: "Minimo", value: formatNumber(stats.min) },
+    { label: "Maximo", value: formatNumber(stats.max) },
+    { label: "Melhor intervalo", value: signedFormatter(stats.bestChange), cls: "positive" },
+    { label: "Pior intervalo", value: signedFormatter(stats.worstChange), cls: stats.worstChange < 0 ? "negative" : "" },
+    { label: "Tendencia /hora", value: signedFormatter(stats.trendPerHour), cls: trendClass },
+    { label: "Projecao em 24h", value: formatNumber(Math.round(stats.projection24h)) },
+    { label: "Projecao em 7 dias", value: formatNumber(Math.round(stats.projection7d)) },
+  ];
+
+  statsGrid.innerHTML = tiles
     .map(
-      (u, i) => `
-      <span class="legend-item">
-        <span class="swatch" style="background:${colors[i % colors.length]}"></span>
-        @${escapeHtml(u)}
-      </span>
+      (t) => `
+      <div class="stat-tile">
+        <div class="stat-label">${t.label}</div>
+        <div class="stat-value ${t.cls || ""}">${t.value}</div>
+      </div>
     `
     )
     .join("");
 }
 
-csvButton.addEventListener("click", async () => {
-  if (!currentHistoryUsername) return;
-  try {
-    const res = await apiFetch(
-      `${API_BASE}/${encodeURIComponent(currentHistoryUsername)}/history?days=${daysSelect.value}&format=csv`
-    );
-    if (!res.ok) throw new Error("Falha ao gerar CSV.");
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${currentHistoryUsername}-historico.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
-  } catch (err) {
-    showError(err.message);
-  }
-});
-
-daysSelect.addEventListener("change", loadHistory);
+rangeSelect.addEventListener("change", loadHistory);
 
 closeModalBtn.addEventListener("click", () => {
   historyModal.hidden = true;
   currentHistoryUsername = null;
-  compareUsernames = null;
 });
 
 historyModal.addEventListener("click", (e) => {
   if (e.target === historyModal) {
     historyModal.hidden = true;
     currentHistoryUsername = null;
-    compareUsernames = null;
   }
 });
 
-loadProfiles();
-setInterval(loadProfiles, 60000);
+// ---------- Autenticacao ----------
+
+let pollingStarted = false;
+
+authTabs.forEach((tab) => {
+  tab.addEventListener("click", () => {
+    authTabs.forEach((t) => t.classList.toggle("active", t === tab));
+    const isLogin = tab.dataset.authTab === "login";
+    loginForm.hidden = !isLogin;
+    registerForm.hidden = isLogin;
+    authError.hidden = true;
+  });
+});
+
+function showAuthError(message) {
+  authError.textContent = message;
+  authError.hidden = false;
+}
+
+function showApp() {
+  authGate.hidden = true;
+  appRoot.hidden = false;
+  loadProfiles();
+  if (!pollingStarted) {
+    pollingStarted = true;
+    setInterval(loadProfiles, 60000);
+  }
+}
+
+function showAuthGate() {
+  appRoot.hidden = true;
+  authGate.hidden = false;
+  authError.hidden = true;
+  // Sempre volta pra aba de login, independente de qual estava ativa antes
+  // (ex.: depois de um logout, ou se a pessoa tinha ficado na aba de cadastro).
+  authTabs.forEach((t) => t.classList.toggle("active", t.dataset.authTab === "login"));
+  loginForm.hidden = false;
+  registerForm.hidden = true;
+}
+
+async function checkAuth() {
+  try {
+    const res = await fetch(`${AUTH_BASE}/me`);
+    if (res.ok) {
+      showApp();
+    } else {
+      showAuthGate();
+    }
+  } catch {
+    showAuthGate();
+  }
+}
+
+loginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const username = document.getElementById("login-username").value.trim();
+  const password = document.getElementById("login-password").value;
+  const btn = document.getElementById("login-button");
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${AUTH_BASE}/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || "Falha ao entrar.");
+    showApp();
+  } catch (err) {
+    showAuthError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+registerForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const username = document.getElementById("register-username").value.trim();
+  const password = document.getElementById("register-password").value;
+  const btn = document.getElementById("register-button");
+  btn.disabled = true;
+  try {
+    const res = await fetch(`${AUTH_BASE}/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || "Falha ao criar conta.");
+    showApp();
+  } catch (err) {
+    showAuthError(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+logoutButton.addEventListener("click", async () => {
+  await fetch(`${AUTH_BASE}/logout`, { method: "POST" });
+  allProfiles = [];
+  selectedUsernames.clear();
+  showAuthGate();
+});
+
+checkAuth();

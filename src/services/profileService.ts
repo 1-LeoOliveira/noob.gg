@@ -1,5 +1,6 @@
 import { prisma } from "../db";
 import { fetchInstagramProfile, isValidInstagramUsername } from "../scraper/instagram";
+import { computeCandles, computeProfileStats } from "./statsService";
 import { log } from "../utils/logger";
 
 export class InvalidUsernameError extends Error {
@@ -15,26 +16,47 @@ function cleanUsername(username: string) {
   return username.trim().replace(/^@/, "");
 }
 
-export async function addProfile(username: string) {
+// Na Vercel (nuvem), ninguem deve acessar o Instagram diretamente - o IP de
+// datacenter leva bloqueio facil. So o worker local (processo rodando na
+// maquina de quem mantem o projeto) realmente faz scraping; a nuvem apenas
+// registra pedidos de coleta, que o worker local atende no proximo ciclo.
+function isCloudDeployment() {
+  return process.env.VERCEL === "1";
+}
+
+export async function addProfile(userId: string, username: string) {
   const clean = cleanUsername(username);
   if (!isValidInstagramUsername(clean)) {
     throw new InvalidUsernameError(clean);
   }
 
-  const existing = await prisma.profile.findUnique({ where: { username: clean } });
+  const existing = await prisma.profile.findUnique({
+    where: { userId_username: { userId, username: clean } },
+  });
   if (existing) {
     if (!existing.isActive) {
       // Perfil ja existia mas tinha sido removido (soft-delete) - reativa
-      // em vez de deixar o cadastro parecer bem-sucedido sem aparecer na lista.
-      return prisma.profile.update({ where: { id: existing.id }, data: { isActive: true } });
+      // e pede uma coleta nova, em vez de deixar o cadastro parecer
+      // bem-sucedido sem aparecer na lista.
+      return prisma.profile.update({
+        where: { id: existing.id },
+        data: { isActive: true, refreshRequested: true },
+      });
     }
     return existing;
   }
 
+  if (isCloudDeployment()) {
+    return prisma.profile.create({
+      data: { userId, username: clean, refreshRequested: true },
+    });
+  }
+
   const stats = await fetchInstagramProfile(clean);
 
-  const profile = await prisma.profile.create({
+  return prisma.profile.create({
     data: {
+      userId,
       username: stats.username,
       fullName: stats.fullName,
       profilePicUrl: stats.profilePicUrl,
@@ -47,19 +69,22 @@ export async function addProfile(username: string) {
       },
     },
   });
-
-  return profile;
 }
 
-export async function refreshProfile(username: string) {
-  const profile = await prisma.profile.findUnique({ where: { username } });
-  if (!profile) {
-    throw new Error(`Perfil "${username}" nao esta cadastrado.`);
-  }
+type ProfileRow = {
+  id: string;
+  username: string;
+  fullName: string | null;
+  profilePicUrl: string | null;
+};
 
+// Faz a coleta de verdade no Instagram para um perfil ja existente. So deve
+// ser chamada pelo worker local (scheduler) ou, localmente, por uma acao
+// direta do usuario - nunca a partir da nuvem.
+async function refreshProfileById(profile: ProfileRow) {
   let stats;
   try {
-    stats = await fetchInstagramProfile(username);
+    stats = await fetchInstagramProfile(profile.username);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     await prisma.profile.update({
@@ -70,7 +95,7 @@ export async function refreshProfile(username: string) {
         lastErrorAt: new Date(),
       },
     });
-    log.error("Falha ao coletar perfil", { username, error: message });
+    log.error("Falha ao coletar perfil", { username: profile.username, error: message });
     throw err;
   }
 
@@ -91,16 +116,30 @@ export async function refreshProfile(username: string) {
       consecutiveFailures: 0,
       lastError: null,
       lastErrorAt: null,
+      refreshRequested: false,
     },
   });
 
   return snapshot;
 }
 
-export interface ListProfilesOptions {
-  q?: string;
-  sort?: "username" | "followers" | "delta" | "createdAt";
-  order?: "asc" | "desc";
+// Chamada pela rota de "atualizar agora". Na nuvem so marca o pedido; local
+// faz a coleta na hora, como sempre.
+export async function requestRefresh(userId: string, username: string) {
+  const profile = await prisma.profile.findUnique({
+    where: { userId_username: { userId, username } },
+  });
+  if (!profile) {
+    throw new Error(`Perfil "${username}" nao esta cadastrado.`);
+  }
+
+  if (isCloudDeployment()) {
+    await prisma.profile.update({ where: { id: profile.id }, data: { refreshRequested: true } });
+    return { requested: true, snapshot: null };
+  }
+
+  const snapshot = await refreshProfileById(profile);
+  return { requested: false, snapshot };
 }
 
 function computeGrowth(latest?: { followers: number }, previous?: { followers: number }) {
@@ -110,25 +149,21 @@ function computeGrowth(latest?: { followers: number }, previous?: { followers: n
   return { delta, deltaPercent };
 }
 
-export async function listProfiles(options: ListProfilesOptions = {}) {
+export async function listProfiles(userId: string) {
   const profiles = await prisma.profile.findMany({
-    where: {
-      isActive: true,
-      ...(options.q ? { username: { contains: options.q, mode: "insensitive" } } : {}),
-    },
+    where: { userId, isActive: true },
     include: {
       snapshots: {
         orderBy: { fetchedAt: "desc" },
-        take: 14,
+        take: 20,
       },
     },
     orderBy: { createdAt: "asc" },
   });
 
-  let mapped = profiles.map((p) => {
+  return profiles.map((p) => {
     const [latest, previous] = p.snapshots;
     const { delta, deltaPercent } = computeGrowth(latest, previous);
-    const sparkline = p.snapshots.map((s) => s.followers).reverse();
     return {
       username: p.username,
       fullName: p.fullName,
@@ -137,60 +172,45 @@ export async function listProfiles(options: ListProfilesOptions = {}) {
       latest: latest ?? null,
       delta,
       deltaPercent,
-      sparkline,
+      sparkline: p.snapshots.map((s) => s.followers).reverse(),
       consecutiveFailures: p.consecutiveFailures,
       lastError: p.lastError,
       lastErrorAt: p.lastErrorAt,
+      refreshRequested: p.refreshRequested,
     };
   });
-
-  const sort = options.sort ?? "createdAt";
-  const order = options.order ?? (sort === "username" ? "asc" : "desc");
-  const dir = order === "asc" ? 1 : -1;
-
-  mapped = mapped.sort((a, b) => {
-    switch (sort) {
-      case "username":
-        return dir * a.username.localeCompare(b.username);
-      case "followers":
-        return dir * ((a.latest?.followers ?? -1) - (b.latest?.followers ?? -1));
-      case "delta":
-        return dir * ((a.delta ?? 0) - (b.delta ?? 0));
-      default:
-        return dir * (new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-    }
-  });
-
-  return mapped;
 }
 
-export async function getProfileHistory(username: string, days: number) {
-  const profile = await prisma.profile.findUnique({ where: { username } });
+export async function getProfileHistory(
+  userId: string,
+  username: string,
+  minutes: number,
+  bucketMinutes: number
+) {
+  const profile = await prisma.profile.findUnique({
+    where: { userId_username: { userId, username } },
+  });
   if (!profile) {
     return null;
   }
 
-  const since = new Date();
-  since.setDate(since.getDate() - days);
+  const since = new Date(Date.now() - minutes * 60 * 1000);
 
   const snapshots = await prisma.snapshot.findMany({
     where: { profileId: profile.id, fetchedAt: { gte: since } },
     orderBy: { fetchedAt: "asc" },
   });
 
-  return { profile, snapshots };
+  const stats = computeProfileStats(snapshots);
+  const candles = computeCandles(snapshots, bucketMinutes);
+
+  return { profile, snapshots, stats, candles };
 }
 
-export function snapshotsToCsv(snapshots: { fetchedAt: Date; followers: number; following: number; posts: number }[]) {
-  const header = "data,seguidores,seguindo,posts";
-  const rows = snapshots.map(
-    (s) => `${s.fetchedAt.toISOString()},${s.followers},${s.following},${s.posts}`
-  );
-  return [header, ...rows].join("\n");
-}
-
-export async function removeProfile(username: string) {
-  const profile = await prisma.profile.findUnique({ where: { username } });
+export async function removeProfile(userId: string, username: string) {
+  const profile = await prisma.profile.findUnique({
+    where: { userId_username: { userId, username } },
+  });
   if (!profile) {
     return false;
   }
@@ -198,13 +218,21 @@ export async function removeProfile(username: string) {
   return true;
 }
 
+// So o worker local chama isso - percorre TODOS os perfis ativos de TODOS os
+// usuarios (nao e por usuario, e um processo de fundo global) e faz a coleta
+// de verdade de cada um.
 export async function refreshAllProfiles() {
+  if (isCloudDeployment()) {
+    log.warn("refreshAllProfiles chamado na nuvem - ignorado (so o worker local faz scraping).");
+    return [];
+  }
+
   const profiles = await prisma.profile.findMany({ where: { isActive: true } });
   const results: { username: string; ok: boolean; error?: string }[] = [];
 
   for (const profile of profiles) {
     try {
-      await refreshProfile(profile.username);
+      await refreshProfileById(profile);
       results.push({ username: profile.username, ok: true });
     } catch (err) {
       results.push({
