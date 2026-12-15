@@ -240,7 +240,19 @@ export class Agent extends EventEmitter {
     return a;
   }
 
+  // Executa uma acao pedida pelo celular e registra quando falha.
   async run(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    try {
+      const result = await this.execute(name, args);
+      if (["accept", "decline", "lock", "applyRunes", "setSpells"].includes(name)) this.log(`acao ${name} ok`);
+      return result;
+    } catch (err) {
+      this.log(`acao ${name} falhou: ${(err as Error).message}`);
+      throw err;
+    }
+  }
+
+  private async execute(name: string, args: Record<string, unknown>): Promise<unknown> {
     const num = (k: string) => {
       const v = Number(args[k]);
       if (!Number.isInteger(v) || v < 0) throw new Error(`Valor inválido: ${k}`);
@@ -272,8 +284,16 @@ export class Agent extends EventEmitter {
       case "lock": {
         const a = this.action(num("actionId"));
         const lcu = this.client();
-        await lcu.request("PATCH", `/lol-champ-select/v1/session/actions/${a.id}`, { championId: num("championId") });
-        return lcu.request("POST", `/lol-champ-select/v1/session/actions/${a.id}/complete`);
+        const path = `/lol-champ-select/v1/session/actions/${a.id}`;
+        const championId = num("championId");
+        try {
+          // Escolhe e confirma de uma vez, como o proprio cliente faz.
+          return await lcu.request("PATCH", path, { championId, completed: true });
+        } catch (err) {
+          this.log(`confirmar direto falhou (${(err as Error).message}), tentando em dois passos`);
+          await lcu.request("PATCH", path, { championId });
+          return lcu.request("POST", `${path}/complete`);
+        }
       }
       case "setSpells":
         return this.client().request("PATCH", "/lol-champ-select/v1/session/my-selection", {
@@ -291,7 +311,7 @@ export class Agent extends EventEmitter {
       case "setRunePage":
         return this.client().request("PUT", "/lol-perks/v1/currentpage", num("id"));
       case "applyRunes":
-        return this.applyRunes(String(args.name ?? ""), args.page as BuildRunePage, Boolean(args.replaceCurrent));
+        return this.applyRunes(String(args.name ?? ""), args.page as BuildRunePage);
       case "suggestion":
         return this.suggestion(num("championId"), String(args.position ?? ""));
       default:
@@ -299,25 +319,45 @@ export class Agent extends EventEmitter {
     }
   }
 
-  // Cria (ou troca) a pagina "noob.gg ..." e deixa como atual. Se o cliente
-  // nao tiver espaco, so substitui a pagina atual quando o celular pede.
-  private async applyRunes(name: string, page: BuildRunePage, replaceCurrent: boolean) {
+  // Coloca as runas numa pagina so do noob.gg e deixa ela como atual. Sem
+  // espaco para criar outra, usa a pagina atual, como o cliente faz quando
+  // escolhe as runas recomendadas; dali em diante ela vira a pagina do
+  // noob.gg e e reaproveitada. Nunca apaga uma pagina do jogador.
+  private async applyRunes(name: string, page: BuildRunePage): Promise<{ replaced: string | null }> {
     const lcu = this.client();
     const body = runePageBody(name, page);
-    const pages =
-      (await lcu.get<{ id: number; name: string; current: boolean; isDeletable: boolean }[]>("/lol-perks/v1/pages")) ?? [];
-    const ours = pages.find((p) => p.isDeletable && p.name.startsWith(RUNE_PAGE_PREFIX));
-    if (ours) await lcu.request("DELETE", `/lol-perks/v1/pages/${ours.id}`);
-    try {
-      return await lcu.request("POST", "/lol-perks/v1/pages", body);
-    } catch (err) {
-      const current = pages.find((p) => p.current && p.isDeletable && p.id !== ours?.id);
-      if (!replaceCurrent || !current || !(err instanceof LcuError)) {
-        throw new Error("Sem espaço para outra página de runas.", { cause: err });
-      }
-      await lcu.request("DELETE", `/lol-perks/v1/pages/${current.id}`);
-      return lcu.request("POST", "/lol-perks/v1/pages", body);
+    const [pages, inventory] = await Promise.all([
+      lcu.get<{ id: number; name: string; current: boolean; isEditable?: boolean; isDeletable: boolean }[]>(
+        "/lol-perks/v1/pages"
+      ),
+      lcu.get<{ canAddCustomPage?: boolean }>("/lol-perks/v1/inventory").catch(() => null),
+    ]);
+    const editable = (pages ?? []).filter((p) => p.isDeletable || p.isEditable);
+    const ours = editable.find((p) => p.name.startsWith(RUNE_PAGE_PREFIX));
+    const current = editable.find((p) => p.current);
+
+    const overwrite = async (target: { id: number }) => {
+      await lcu.request("PUT", `/lol-perks/v1/pages/${target.id}`, { ...body, id: target.id });
+      await lcu.request("PUT", "/lol-perks/v1/currentpage", target.id);
+    };
+
+    if (ours) {
+      await overwrite(ours);
+      return { replaced: null };
     }
+    if (inventory?.canAddCustomPage !== false) {
+      try {
+        await lcu.request("POST", "/lol-perks/v1/pages", body);
+        return { replaced: null };
+      } catch (err) {
+        if (!(err instanceof LcuError) || !current) throw err;
+        this.log(`criar pagina falhou (${err.message}), usando a pagina atual`);
+      }
+    }
+    if (!current) throw new Error("Sem espaço para outra página de runas no cliente.");
+    await overwrite(current);
+    this.log(`runas aplicadas na pagina atual "${current.name}"`);
+    return { replaced: current.name || "página atual" };
   }
 
   // Runas e feiticos dos Desafiantes para o campeao (API do noob.gg).

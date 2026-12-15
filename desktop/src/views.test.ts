@@ -59,6 +59,22 @@ describe("champSelectView", () => {
     ]);
   });
 
+  it("knows it is the player's turn even when the client does not say so", () => {
+    const quiet = {
+      ...session,
+      actions: [
+        session.actions[0],
+        session.actions[1],
+        [{ ...session.actions[2][0], isInProgress: false }],
+      ],
+    };
+    expect(champSelectView(quiet, 0)!.myAction?.inProgress).toBe(true);
+    // Antes da vez (o grupo anterior ainda aberto) e no planejamento: ainda nao.
+    const waiting = { ...quiet, actions: [[{ ...session.actions[1][0], completed: false }], quiet.actions[2]] };
+    expect(champSelectView(waiting, 0)!.myAction?.inProgress).toBe(false);
+    expect(champSelectView({ ...quiet, timer: { phase: "PLANNING" } }, 0)!.myAction?.inProgress).toBe(false);
+  });
+
   it("marks the pick as locked once it is completed", () => {
     const done = { ...session, actions: [[{ ...session.actions[2][0], completed: true, isInProgress: false }]] };
     const v = champSelectView(done, 0)!;

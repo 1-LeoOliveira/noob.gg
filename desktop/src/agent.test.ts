@@ -118,46 +118,59 @@ describe("Agent", () => {
       "/lol-champ-select/v1/session": session,
     });
     await agent.run("lock", { actionId: 7, championId: 103 });
-    expect(calls).toEqual([
-      ["PATCH", "/lol-champ-select/v1/session/actions/7", { championId: 103 }],
-      ["POST", "/lol-champ-select/v1/session/actions/7/complete", undefined],
-    ]);
+    expect(calls).toEqual([["PATCH", "/lol-champ-select/v1/session/actions/7", { championId: 103, completed: true }]]);
     await expect(agent.run("lock", { actionId: 8, championId: 103 })).rejects.toThrow("Não é a sua vez");
     await expect(agent.run("deleteEverything")).rejects.toThrow("Ação desconhecida");
     agent.stop();
   });
 
-  it("replaces its own rune page and only replaces the current one when asked", async () => {
-    const page = { primaryStyleId: 8000, secondaryStyleId: 8200, runes: [1, 2, 3, 4, 5, 6], shards: [7, 8, 9] };
+  it("locks in two steps when the client refuses the one-step lock", async () => {
+    const { agent, calls } = await started(
+      { "/lol-gameflow/v1/gameflow-phase": "ChampSelect", "/lol-champ-select/v1/session": session },
+      { fail: (m, _p) => m === "PATCH" && calls.length === 1 }
+    );
+    await agent.run("lock", { actionId: 7, championId: 103 });
+    expect(calls.map((c) => c.slice(0, 2))).toEqual([
+      ["PATCH", "/lol-champ-select/v1/session/actions/7"],
+      ["PATCH", "/lol-champ-select/v1/session/actions/7"],
+      ["POST", "/lol-champ-select/v1/session/actions/7/complete"],
+    ]);
+    agent.stop();
+  });
+
+  const page = { primaryStyleId: 8000, secondaryStyleId: 8200, runes: [1, 2, 3, 4, 5, 6], shards: [7, 8, 9] };
+
+  it("reuses its own rune page and never deletes one", async () => {
     const pages = [
       { id: 1, name: "noob.gg Ahri", current: false, isDeletable: true },
       { id: 2, name: "Minha", current: true, isDeletable: true },
     ];
-    // Sem espaco ate a pagina atual (2) ser apagada.
-    let currentDeleted = false;
-    const { agent, calls } = await started(
-      { "/lol-perks/v1/pages": pages },
-      {
-        fail: (m, p) => {
-          if (m === "DELETE" && p.endsWith("/2")) currentDeleted = true;
-          return m === "POST" && p === "/lol-perks/v1/pages" && !currentDeleted;
-        },
-      }
-    );
-    await expect(agent.run("applyRunes", { name: "Ezreal", page })).rejects.toThrow("Sem espaço");
-    expect(calls.map((c) => c.slice(0, 2))).toEqual([
-      ["DELETE", "/lol-perks/v1/pages/1"],
-      ["POST", "/lol-perks/v1/pages"],
+    const { agent, calls } = await started({ "/lol-perks/v1/pages": pages, "/lol-perks/v1/inventory": { canAddCustomPage: false } });
+    expect(await agent.run("applyRunes", { name: "Ezreal", page })).toEqual({ replaced: null });
+    expect(calls).toEqual([
+      [
+        "PUT",
+        "/lol-perks/v1/pages/1",
+        expect.objectContaining({ id: 1, name: "noob.gg Ezreal", selectedPerkIds: [1, 2, 3, 4, 5, 6, 7, 8, 9] }),
+      ],
+      ["PUT", "/lol-perks/v1/currentpage", 1],
     ]);
-    calls.length = 0;
-    await agent.run("applyRunes", { name: "Ezreal", page, replaceCurrent: true });
-    expect(calls.map((c) => c.slice(0, 2))).toEqual([
-      ["DELETE", "/lol-perks/v1/pages/1"],
-      ["POST", "/lol-perks/v1/pages"],
-      ["DELETE", "/lol-perks/v1/pages/2"],
-      ["POST", "/lol-perks/v1/pages"],
-    ]);
-    expect(calls[3][2]).toMatchObject({ name: "noob.gg Ezreal", selectedPerkIds: [1, 2, 3, 4, 5, 6, 7, 8, 9] });
     agent.stop();
+  });
+
+  it("creates a page when there is room, else uses the current one", async () => {
+    const pages = [{ id: 2, name: "Pyke", current: true, isDeletable: true }];
+    const roomy = await started({ "/lol-perks/v1/pages": pages, "/lol-perks/v1/inventory": { canAddCustomPage: true } });
+    await roomy.agent.run("applyRunes", { name: "Ezreal", page });
+    expect(roomy.calls.map((c) => c.slice(0, 2))).toEqual([["POST", "/lol-perks/v1/pages"]]);
+    roomy.agent.stop();
+
+    const full = await started({ "/lol-perks/v1/pages": pages, "/lol-perks/v1/inventory": { canAddCustomPage: false } });
+    expect(await full.agent.run("applyRunes", { name: "Ezreal", page })).toEqual({ replaced: "Pyke" });
+    expect(full.calls.map((c) => c.slice(0, 2))).toEqual([
+      ["PUT", "/lol-perks/v1/pages/2"],
+      ["PUT", "/lol-perks/v1/currentpage"],
+    ]);
+    full.agent.stop();
   });
 });

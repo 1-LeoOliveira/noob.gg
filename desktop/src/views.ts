@@ -102,10 +102,15 @@ function player(p: RawPlayer, me: number): ChampSelectPlayer {
 export function champSelectView(raw: RawSession | null, now: number): ChampSelectView | null {
   if (!raw || raw.localPlayerCellId === undefined) return null;
   const me = raw.localPlayerCellId;
-  const actions = (raw.actions ?? []).flat();
+  const groups = raw.actions ?? [];
+  const actions = groups.flat();
   const mine = actions.filter((a) => a.actorCellId === me && (a.type === "pick" || a.type === "ban"));
   const open = mine.filter((a) => !a.completed);
   const current = open.find((a) => a.isInProgress) ?? open[0] ?? null;
+  // A vez e do primeiro grupo de acoes ainda aberto. O cliente nem sempre
+  // marca isInProgress, entao isso tambem conta como "sua vez".
+  const turn = raw.timer?.phase === "BAN_PICK" ? groups.find((g) => g.some((a) => !a.completed)) : undefined;
+  const myTurn = Boolean(current && (current.isInProgress || turn?.some((a) => a.id === current.id)));
   const bans = actions.filter((a) => a.type === "ban" && a.completed && a.championId > 0);
   const self = (raw.myTeam ?? []).find((p) => p.cellId === me);
   const timer = raw.timer ?? {};
@@ -123,7 +128,7 @@ export function champSelectView(raw: RawSession | null, now: number): ChampSelec
           id: current.id,
           type: current.type as "pick" | "ban",
           championId: current.championId,
-          inProgress: current.isInProgress,
+          inProgress: myTurn,
         }
       : null,
     pickLocked: mine.some((a) => a.type === "pick" && a.completed),

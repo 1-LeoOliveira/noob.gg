@@ -237,9 +237,11 @@ function ChampionPicker({ dd, cs, call }: { dd: DDragon | null; cs: ChampSelect;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // O cliente so libera a lista de bans quando a fase de bans comeca, entao
+  // busca de novo a cada mudanca de fase ou de vez.
   useEffect(() => {
-    call<{ pick: number[]; ban: number[] }>("champions").then(setLists, () => {});
-  }, [call, action.type]);
+    call<{ pick: number[]; ban: number[] }>("champions").then(setLists, () => setLists({ pick: [], ban: [] }));
+  }, [call, action.type, action.inProgress, cs.phase]);
   useEffect(() => setChosen(action.championId), [action.championId, action.id]);
 
   const taken = useMemo(
@@ -255,7 +257,10 @@ function ChampionPicker({ dd, cs, call }: { dd: DDragon | null; cs: ChampSelect;
   const ids = useMemo(() => {
     if (!dd || !lists) return [];
     const q = normalize(query.trim());
-    return (action.type === "ban" ? lists.ban : lists.pick)
+    // Lista vazia do cliente: no ban, qualquer campeao pode ser banido.
+    const all = [...dd.champions.keys()];
+    const source = action.type === "ban" ? (lists.ban.length ? lists.ban : all) : lists.pick.length ? lists.pick : all;
+    return source
       .filter((id) => id > 0 && dd.champions.has(id) && !taken.has(id))
       .filter((id) => !q || normalize(champName(dd, id)).includes(q))
       .sort((a, b) => champName(dd, a).localeCompare(champName(dd, b), "pt-BR"));
@@ -345,7 +350,7 @@ function Loadout({ dd, cs, championId, call }: { dd: DDragon | null; cs: ChampSe
   const [s, setS] = useState<Suggestion | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const [full, setFull] = useState(false);
+  const [busy, setBusy] = useState(false);
   const name = champName(dd, championId);
 
   useEffect(() => {
@@ -355,19 +360,21 @@ function Loadout({ dd, cs, championId, call }: { dd: DDragon | null; cs: ChampSe
     );
   }, [call, championId, cs.position]);
 
-  const applyRunes = (replaceCurrent = false) => {
+  const applyRunes = () => {
     if (!s?.runePage) return;
     setError(null);
     setMsg(null);
-    call("applyRunes", { name, page: s.runePage.key, replaceCurrent })
-      .then(() => {
-        setFull(false);
-        setMsg("Runas aplicadas.");
-      })
-      .catch((e: Error) => {
-        if (e.message.includes("Sem espaço")) setFull(true);
-        else setError(e.message);
-      });
+    setBusy(true);
+    call<{ replaced: string | null } | null>("applyRunes", { name, page: s.runePage.key })
+      .then((r) =>
+        setMsg(
+          r?.replaced
+            ? `Runas aplicadas na página "${r.replaced}" (o cliente não tinha espaço para outra).`
+            : "Runas aplicadas."
+        )
+      )
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setBusy(false));
   };
   const applySpells = () => {
     if (!s?.spells) return;
@@ -393,17 +400,9 @@ function Loadout({ dd, cs, championId, call }: { dd: DDragon | null; cs: ChampSe
             ))}
           </div>
           <span className="muted small">{pct(s.runePage)} · {s.runePage.games} partidas</span>
-          <button className="btn btn--primary" onClick={() => applyRunes()}>
-            Aplicar runas
+          <button className="btn btn--primary" onClick={applyRunes} disabled={busy}>
+            {busy ? "Aplicando…" : "Aplicar runas"}
           </button>
-          {full && (
-            <div className="warn">
-              <p className="small">Sem espaço para outra página de runas no cliente.</p>
-              <button className="btn btn--ghost" onClick={() => applyRunes(true)}>
-                Substituir a página atual
-              </button>
-            </div>
-          )}
         </div>
       )}
       {s?.spells && dd && (

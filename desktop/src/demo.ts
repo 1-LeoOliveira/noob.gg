@@ -54,6 +54,7 @@ export function demoClient(): Lcu {
       if (path.endsWith("pickable-champion-ids")) return [1, 7, 61, 103, 112, 134, 157, 245, 517, 777, 893, 64, 222];
       if (path.endsWith("bannable-champion-ids")) return [1, 7, 61, 103, 112, 134, 157, 245, 517, 777, 893, 238, 91];
       if (path === "/lol-perks/v1/pages") return pages;
+      if (path === "/lol-perks/v1/inventory") return { canAddCustomPage: pages.length < 2 };
       return null;
     },
     async request(method: string, path: string, body?: unknown) {
@@ -81,7 +82,7 @@ export function demoClient(): Lcu {
       if (m) {
         const a = action(Number(m[1]));
         if (method === "PATCH") a.championId = (body as { championId: number }).championId;
-        if (m[2]) {
+        if (m[2] || (body as { completed?: boolean } | undefined)?.completed) {
           a.completed = true;
           a.isInProgress = false;
           if (a.type === "ban") {
@@ -106,6 +107,16 @@ export function demoClient(): Lcu {
         if (pages.length >= 2) throw new LcuError(400, "Max pages reached");
         pages.forEach((p) => (p.current = false));
         pages.push({ id: Date.now(), ...(body as { name: string }), current: true, isDeletable: true, primaryStyleId: 0, selectedPerkIds: [] });
+        return null;
+      }
+      const put = path.match(/\/lol-perks\/v1\/pages\/(\d+)$/);
+      if (put && method === "PUT") {
+        const page = pages.find((p) => p.id === Number(put[1]));
+        if (page) Object.assign(page, { name: (body as { name: string }).name });
+        return null;
+      }
+      if (path === "/lol-perks/v1/currentpage" && method === "PUT") {
+        pages.forEach((p) => (p.current = p.id === body));
         return null;
       }
       const del = path.match(/\/lol-perks\/v1\/pages\/(\d+)$/);

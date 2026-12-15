@@ -1,6 +1,6 @@
 {
   "name": "noobgg-desktop",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "noob.gg no PC: aceita a partida e escolhe campeão e runas pelo celular, na mesma Wi-Fi.",
   "main": "dist/main.js",
