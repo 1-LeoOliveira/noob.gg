@@ -1,0 +1,449 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  ApiError,
+  EncountersResult,
+  fetchEncounters,
+  fetchLiveGame,
+  LiveGame,
+  PAGE_SIZE,
+  searchPlayer,
+  SearchResult,
+} from "./api";
+import { useDDragon } from "./ddragon";
+import { platformLabel } from "./format";
+import { BrandMark, BrandName, HomeBackdrop, RiotNotice, useHomeSplash } from "./components/Brand";
+import { HistoryPanel } from "./components/HistoryPanel";
+import { LiveGamePanel } from "./components/LiveGamePanel";
+import { MasteryPanel } from "./components/MasteryPanel";
+import { MatchRow } from "./components/MatchRow";
+import { SharedMatchesModal, SharedTarget } from "./components/SharedMatchesModal";
+import { ProfileHeader, RankCards } from "./components/ProfileHeader";
+import { QueueTabs, SlidingTabs } from "./components/QueueTabs";
+import { StatsView } from "./components/StatsView";
+import { normalizeRiotId, SearchForm, SearchTarget } from "./components/SearchForm";
+import { Summary } from "./components/Summary";
+
+type View = "matches" | "stats";
+
+interface Query extends SearchTarget {
+  queue?: number;
+  view?: View;
+}
+
+const VIEWS: { id: View; label: string }[] = [
+  { id: "matches", label: "Partidas" },
+  { id: "stats", label: "Estatísticas" },
+];
+
+// ------------------------------------------------------- Estado na URL
+// ?id=zero%20respect-0000&servidor=br1&fila=420 - assim o Voltar do navegador
+// funciona e da para mandar o link de um perfil.
+
+function readUrl(): Query | null {
+  const sp = new URLSearchParams(window.location.search);
+  const riotId = normalizeRiotId(sp.get("id") ?? "");
+  if (!riotId) return null;
+  const fila = Number(sp.get("fila"));
+  return {
+    riotId,
+    platform: sp.get("servidor") ?? "br1",
+    queue: Number.isInteger(fila) && fila > 0 ? fila : undefined,
+    view: sp.get("aba") === "estatisticas" ? "stats" : "matches",
+  };
+}
+
+function writeUrl(q: Query | null) {
+  const sp = new URLSearchParams();
+  if (q) {
+    sp.set("id", q.riotId.replace("#", "-"));
+    sp.set("servidor", q.platform);
+    if (q.queue !== undefined) sp.set("fila", String(q.queue));
+    if (q.view === "stats") sp.set("aba", "estatisticas");
+  }
+  const url = sp.toString() ? `?${sp}` : window.location.pathname;
+  window.history.pushState(null, "", url);
+}
+
+// ------------------------------------------------- Pesquisas recentes
+
+const RECENT_KEY = "lol-web:recentes";
+
+function readRecent(): SearchTarget[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
+    return Array.isArray(list) ? list.slice(0, 6) : [];
+  } catch {
+    return [];
+  }
+}
+
+function pushRecent(t: SearchTarget): SearchTarget[] {
+  const key = (x: SearchTarget) => `${x.platform}:${x.riotId.toLowerCase()}`;
+  const next = [t, ...readRecent().filter((x) => key(x) !== key(t))].slice(0, 6);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  return next;
+}
+
+function samePlayer(a: SearchTarget | null, b: SearchTarget | null) {
+  return Boolean(a && b && a.platform === b.platform && a.riotId.toLowerCase() === b.riotId.toLowerCase());
+}
+
+// ---------------------------------------------------------------- App
+
+export function App() {
+  const dd = useDDragon();
+  const [query, setQuery] = useState<Query | null>(readUrl);
+  const [data, setData] = useState<SearchResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
+  // Janela "Partidas com fulano".
+  const [shared, setShared] = useState<SharedTarget | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [recent, setRecent] = useState<SearchTarget[]>(readRecent);
+  // Guarda de qual jogador e o resultado, para nunca mostrar marcacoes de
+  // outro perfil enquanto o novo carrega.
+  const [encState, setEncState] = useState<{ puuid: string; result: EncountersResult } | null>(null);
+  const [encVersion, setEncVersion] = useState(0);
+
+  const go = useCallback((q: Query | null) => {
+    writeUrl(q);
+    setQuery(q);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setQuery(readUrl());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  useEffect(() => {
+    if (!query) {
+      setData(null);
+      setError(null);
+      document.title = "noob.gg · Histórico de partidas de LoL";
+      return;
+    }
+    const ctrl = new AbortController();
+    setLoading(true);
+    setError(null);
+    searchPlayer(query.riotId, query.platform, { queue: query.queue, signal: ctrl.signal })
+      .then((result) => {
+        setData(result);
+        setRecent(pushRecent({ riotId: result.player.riotId, platform: result.player.platform }));
+        document.title = `${result.player.riotId} · noob.gg`;
+      })
+      .catch((err) => {
+        if ((err as Error).name === "AbortError") return;
+        setError(err instanceof ApiError ? err : new ApiError(String(err), 0));
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [query?.riotId, query?.platform, query?.queue, refreshKey]);
+
+  // "Ja jogou com": cruza os jogadores das partidas carregadas com tudo o que
+  // esta salvo do jogador pesquisado. Refaz quando carrega mais partidas ou
+  // quando a analise de historico termina.
+  const encPuuid = data?.player.puuid;
+  const encOthers = data
+    ? [...new Set(data.matches.flatMap((m) => m.teams.flatMap((t) => t.participants.map((p) => p.puuid))))]
+    : [];
+  const encKey = `${encPuuid}:${encOthers.length}:${encVersion}`;
+
+  useEffect(() => {
+    if (!encPuuid) return;
+    const ctrl = new AbortController();
+    fetchEncounters(encPuuid, encOthers, ctrl.signal)
+      .then((result) => setEncState({ puuid: encPuuid, result }))
+      .catch(() => {});
+    return () => ctrl.abort();
+    // encKey resume puuid + tamanho da lista + versao
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [encKey]);
+
+  const enc = encState && encState.puuid === encPuuid ? encState.result : null;
+
+  // Trocou de jogador: a janela de partidas em comum deixa de fazer sentido.
+  useEffect(() => setShared(null), [encPuuid]);
+
+  // Partida ao vivo: verifica ao abrir o perfil, no "Atualizar" e no botao do
+  // painel. Os 10 jogadores sao cruzados com o historico salvo ("ja jogou com").
+  const encPlatform = data?.player.platform;
+  const [live, setLive] = useState<{ puuid: string; game: LiveGame | null; enc: EncountersResult | null } | null>(null);
+  const [liveChecking, setLiveChecking] = useState(false);
+  const [liveVersion, setLiveVersion] = useState(0);
+
+  useEffect(() => {
+    if (!encPuuid || !encPlatform) return;
+    const ctrl = new AbortController();
+    setLiveChecking(true);
+    fetchLiveGame(encPuuid, encPlatform, ctrl.signal)
+      .then(async ({ game }) => {
+        let liveEnc: EncountersResult | null = null;
+        if (game) {
+          const others = game.teams.flatMap((t) => t.participants.map((p) => p.puuid)).filter(Boolean) as string[];
+          liveEnc = await fetchEncounters(encPuuid, others, ctrl.signal).catch(() => null);
+        }
+        setLive({ puuid: encPuuid, game, enc: liveEnc });
+      })
+      .catch(() => {
+        // Sem partida ao vivo nao e erro para quem esta vendo o perfil.
+        if (!ctrl.signal.aborted) setLive({ puuid: encPuuid, game: null, enc: null });
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLiveChecking(false);
+      });
+    return () => ctrl.abort();
+  }, [encPuuid, encPlatform, refreshKey, liveVersion]);
+
+  const liveGame = live && live.puuid === encPuuid ? live.game : null;
+
+  async function loadMore() {
+    if (!query || !data) return;
+    setLoadingMore(true);
+    try {
+      const more = await searchPlayer(query.riotId, query.platform, {
+        queue: query.queue,
+        start: data.matches.length,
+      });
+      const known = new Set(data.matches.map((m) => m.id));
+      setData({
+        ...data,
+        matches: [...data.matches, ...more.matches.filter((m) => !known.has(m.id))],
+        hasMore: more.hasMore,
+      });
+    } catch (err) {
+      setError(err instanceof ApiError ? err : new ApiError(String(err), 0));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+
+  // Trocar a fila ou atualizar mantem o perfil na tela; outro jogador
+  // mostra o esqueleto inteiro.
+  const shownPlayer = data && query && samePlayer(data.player, query) ? data : null;
+  const splash = useHomeSplash();
+
+  if (!query) {
+    return (
+      <div className="page page--home">
+        <HomeBackdrop src={splash.src} />
+        <main className="home" id="conteudo">
+          <p className="home-brand">
+            <BrandMark size={34} />
+            <BrandName />
+          </p>
+          <p className="eyebrow">League of Legends</p>
+          <h1 className="home-title">Histórico de partidas de qualquer jogador</h1>
+          <p className="home-lede">
+            Pesquise pelo Riot ID para ver elo, campeões mais jogados e as últimas partidas com os dez
+            jogadores. Os dados vêm da API oficial da Riot.
+          </p>
+          <SearchForm large autoFocus onSearch={(t) => go({ ...t })} />
+          {recent.length > 0 && (
+            <div className="recent">
+              <p className="panel-label">Pesquisas recentes</p>
+              <ul className="recent-list">
+                {recent.map((r) => (
+                  <li key={`${r.platform}:${r.riotId}`}>
+                    <button className="chip chip--button" onClick={() => go({ ...r })}>
+                      <span className="muted">{platformLabel(r.platform)}</span> {r.riotId}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </main>
+        <RiotNotice art={splash.name} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="page">
+      <header className="topbar">
+        <div className="topbar-inner">
+          <button className="brand" onClick={() => go(null)} aria-label="noob.gg, voltar ao início">
+            <BrandMark />
+            <BrandName />
+          </button>
+          <SearchForm initial={query} onSearch={(t) => go({ ...t })} />
+        </div>
+      </header>
+
+      <main className="wrap" id="conteudo">
+        {error && !loading ? (
+          <ErrorState error={error} onRetry={() => setRefreshKey((k) => k + 1)} onHome={() => go(null)} />
+        ) : !shownPlayer ? (
+          <ProfileSkeleton />
+        ) : (
+          <>
+            <ProfileHeader
+              player={shownPlayer.player}
+              dd={dd}
+              refreshing={loading}
+              onRefresh={() => setRefreshKey((k) => k + 1)}
+              live={
+                liveGame && (
+                  <a className="live-pill" href="#ao-vivo">
+                    <span className="live-dot" aria-hidden="true" />
+                    Em partida agora
+                  </a>
+                )
+              }
+            />
+            <div className="layout">
+              <aside className="side">
+                <RankCards ranks={shownPlayer.player.ranks} />
+                <MasteryPanel masteries={shownPlayer.player.masteries ?? []} dd={dd} />
+                {!loading && <Summary matches={shownPlayer.matches} dd={dd} />}
+                <HistoryPanel
+                  puuid={shownPlayer.player.puuid}
+                  platform={shownPlayer.player.platform}
+                  enc={enc}
+                  onScanFinished={() => setEncVersion((v) => v + 1)}
+                  onShowShared={setShared}
+                  onPlayerClick={(riotId) => go({ riotId, platform: query.platform })}
+                />
+              </aside>
+              <section className="feed" aria-label={query.view === "stats" ? "Estatísticas" : "Partidas"}>
+                {liveGame && (
+                  <LiveGamePanel
+                    game={liveGame}
+                    puuid={shownPlayer.player.puuid}
+                    dd={dd}
+                    encounters={live?.enc?.encounters ?? {}}
+                    checking={liveChecking}
+                    onRefresh={() => setLiveVersion((v) => v + 1)}
+                    onPlayerClick={(riotId) => go({ riotId, platform: query.platform })}
+                  />
+                )}
+                <div className="feed-bar">
+                  <SlidingTabs
+                    label="Visão"
+                    className="view-tabs"
+                    options={VIEWS}
+                    value={query.view ?? "matches"}
+                    onChange={(view) => go({ ...query, view })}
+                  />
+                  <QueueTabs value={query.queue} onChange={(queue) => go({ ...query, queue })} />
+                </div>
+                {query.view === "stats" ? (
+                  <StatsView
+                    puuid={shownPlayer.player.puuid}
+                    platform={shownPlayer.player.platform}
+                    queue={query.queue}
+                    // Recalcula quando a analise termina, no "Atualizar" e quando a
+                    // pesquisa salva partidas novas.
+                    version={`${encVersion}:${refreshKey}:${loading ? "" : shownPlayer.matches[0]?.id ?? ""}`}
+                    dd={dd}
+                  />
+                ) : loading ? (
+                  <MatchSkeletons />
+                ) : shownPlayer.matches.length === 0 ? (
+                  <p className="empty">Nenhuma partida desta fila entre as mais recentes.</p>
+                ) : (
+                  <>
+                    <ul className="matches">
+                      {shownPlayer.matches.map((m) => (
+                        <MatchRow
+                          key={m.id}
+                          match={m}
+                          dd={dd}
+                          encounters={enc?.encounters ?? {}}
+                          onShowShared={setShared}
+                          onPlayerClick={(riotId) => go({ riotId, platform: query.platform })}
+                        />
+                      ))}
+                    </ul>
+                    {shownPlayer.hasMore && (
+                      <button className="btn btn--ghost more" onClick={loadMore} disabled={loadingMore}>
+                        {loadingMore ? "Carregando partidas" : `Carregar mais ${PAGE_SIZE} partidas`}
+                      </button>
+                    )}
+                  </>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+      </main>
+      {shared && encPuuid && query && (
+        <SharedMatchesModal
+          key={shared.puuid}
+          target={shared}
+          puuid={encPuuid}
+          dd={dd}
+          onClose={() => setShared(null)}
+          onShowShared={setShared}
+          onPlayerClick={(riotId) => go({ riotId, platform: query.platform })}
+        />
+      )}
+    </div>
+  );
+}
+
+function ErrorState({ error, onRetry, onHome }: { error: ApiError; onRetry: () => void; onHome: () => void }) {
+  const notFound = error.status === 404;
+  return (
+    <div className="state reveal" role="alert">
+      <h1 className="state-title">{notFound ? "Jogador não encontrado" : "Não foi possível carregar"}</h1>
+      <p className="muted">
+        {notFound ? "Confira o nome, a tag depois do # e o servidor escolhido." : error.message}
+      </p>
+      <div className="state-actions">
+        {!notFound && (
+          <button className="btn btn--primary" onClick={onRetry}>
+            Tentar de novo
+          </button>
+        )}
+        <button className="btn btn--ghost" onClick={onHome}>
+          Nova pesquisa
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Esqueletos com o pulso do transitions.dev (Skeleton loader).
+function ProfileSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Carregando perfil">
+      <div className="profile t-skel-skeleton is-pulsing skel">
+        <span className="skel-block" style={{ width: 72, height: 72, borderRadius: 16 }} />
+        <span className="skel-block" style={{ width: 220, height: 28 }} />
+      </div>
+      <div className="layout">
+        <aside className="side">
+          <div className="panel t-skel-skeleton is-pulsing skel-panel">
+            <span className="skel-block" style={{ width: "60%", height: 14 }} />
+            <span className="skel-block" style={{ width: "100%", height: 48 }} />
+            <span className="skel-block" style={{ width: "100%", height: 48 }} />
+          </div>
+        </aside>
+        <section className="feed">
+          <MatchSkeletons />
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function MatchSkeletons() {
+  return (
+    <ul className="matches" aria-busy="true" aria-label="Carregando partidas">
+      {Array.from({ length: 5 }, (_, i) => (
+        <li key={i} className="match match--skeleton t-skel-skeleton is-pulsing">
+          <span className="skel-block" style={{ width: 96, height: 44 }} />
+          <span className="skel-block" style={{ width: 52, height: 52, borderRadius: 999 }} />
+          <span className="skel-block" style={{ width: 110, height: 36 }} />
+          <span className="skel-block skel-wide" style={{ height: 26 }} />
+        </li>
+      ))}
+    </ul>
+  );
+}

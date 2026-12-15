@@ -10,11 +10,12 @@ datasource db {
 }
 
 model User {
-  id           String    @id @default(cuid())
-  username     String    @unique
+  id           String       @id @default(cuid())
+  username     String       @unique
   passwordHash String
-  createdAt    DateTime  @default(now())
+  createdAt    DateTime     @default(now())
   profiles     Profile[]
+  lolAccounts  LolAccount[]
 }
 
 model Profile {
@@ -39,13 +40,93 @@ model Profile {
 }
 
 model Snapshot {
-  id         String   @id @default(cuid())
-  profileId  String
-  profile    Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
-  followers  Int
-  following  Int
-  posts      Int
-  fetchedAt  DateTime @default(now())
+  id        String   @id @default(cuid())
+  profileId String
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  followers Int
+  following Int
+  posts     Int
+  fetchedAt DateTime @default(now())
 
   @@index([profileId, fetchedAt])
+}
+
+// ---------------------------------------------------------------- League of Legends
+// Contas do LoL acompanhadas por cada usuario. Mesmo esquema dos perfis do
+// Instagram: a nuvem so registra o pedido (refreshRequested) e o worker local,
+// que tem a RIOT_API_KEY, faz a coleta de verdade.
+model LolAccount {
+  id                  String    @id @default(cuid())
+  userId              String
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // "nome#tag" em minusculas, usado para busca (Riot IDs nao diferenciam maiusculas).
+  riotIdKey           String
+  gameName            String
+  tagLine             String
+  platform            String    @default("br1")
+  // Identificador permanente do jogador na Riot. Fica nulo ate a primeira
+  // coleta quando a conta e cadastrada pela nuvem.
+  puuid               String?
+  summonerLevel       Int?
+  profileIconId       Int?
+  // Filas ranqueadas: [{ queueType, tier, rank, leaguePoints, wins, losses }].
+  ranks               Json?
+  isActive            Boolean   @default(true)
+  refreshRequested    Boolean   @default(false)
+  consecutiveFailures Int       @default(0)
+  lastError           String?
+  lastErrorAt         DateTime?
+  lastSyncedAt        DateTime?
+  createdAt           DateTime  @default(now())
+
+  @@unique([userId, riotIdKey])
+  @@index([puuid])
+}
+
+// Uma partida e salva uma unica vez, com os 10 jogadores, mesmo que varias
+// contas acompanhadas tenham jogado nela.
+model LolMatch {
+  id              String           @id // ex.: "BR1_3012345678"
+  platform        String
+  queueId         Int
+  gameMode        String
+  gameVersion     String
+  gameStartAt     DateTime
+  durationSeconds Int
+  isRemake        Boolean          @default(false)
+  fetchedAt       DateTime         @default(now())
+  participants    LolParticipant[]
+
+  @@index([gameStartAt])
+}
+
+model LolParticipant {
+  id                String   @id @default(cuid())
+  matchId           String
+  match             LolMatch @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  puuid             String
+  gameName          String?
+  tagLine           String?
+  teamId            Int // 100 = azul, 200 = vermelho
+  position          String? // TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY
+  championId        Int
+  championName      String
+  champLevel        Int
+  win               Boolean
+  kills             Int
+  deaths            Int
+  assists           Int
+  cs                Int
+  gold              Int
+  damageToChampions Int
+  visionScore       Int
+  items             Int[] // 7 itens; o ultimo e o trinket (sentinela)
+  summonerSpells    Int[]
+  keystoneId        Int?
+  primaryStyleId    Int?
+  secondaryStyleId  Int?
+  largestMultiKill  Int      @default(0)
+
+  @@unique([matchId, puuid])
+  @@index([puuid])
 }

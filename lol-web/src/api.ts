@@ -1,0 +1,295 @@
+// Tipos da resposta de GET /api/lol/search/:riotId (src/services/lolService.ts).
+
+export interface Rank {
+  queueType: string;
+  tier: string;
+  rank: string;
+  leaguePoints: number;
+  wins: number;
+  losses: number;
+}
+
+export interface Player {
+  riotId: string;
+  gameName: string;
+  tagLine: string;
+  platform: string;
+  puuid: string;
+  summonerLevel: number;
+  profileIconId: number;
+  ranks: Rank[];
+  masteries: Mastery[];
+}
+
+export interface Mastery {
+  championId: number;
+  level: number;
+  points: number;
+  lastPlayedAt: string;
+}
+
+export interface LiveParticipant {
+  puuid: string | null;
+  riotId: string | null;
+  teamId: number;
+  championId: number;
+  summonerSpells: number[];
+  keystoneId: number | null;
+  primaryStyleId: number | null;
+  secondaryStyleId: number | null;
+  bot: boolean;
+}
+
+export interface LiveGame {
+  gameId: number;
+  queueId: number;
+  queueName: string;
+  startedAt: string | null;
+  teams: { teamId: number; participants: LiveParticipant[]; bans: number[] }[];
+}
+
+export interface Participant {
+  puuid: string;
+  riotId: string | null;
+  teamId: number;
+  position: string | null;
+  championId: number;
+  championName: string;
+  champLevel: number;
+  win: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  kda: number;
+  cs: number;
+  csPerMinute: number;
+  gold: number;
+  damageToChampions: number;
+  visionScore: number;
+  items: number[];
+  summonerSpells: number[];
+  keystoneId: number | null;
+  primaryStyleId: number | null;
+  secondaryStyleId: number | null;
+  largestMultiKill: number;
+}
+
+export interface Team {
+  teamId: number;
+  win: boolean;
+  participants: Participant[];
+}
+
+export interface Match {
+  id: string;
+  queueId: number;
+  queueName: string;
+  gameMode: string;
+  gameVersion: string;
+  gameStartAt: string;
+  durationSeconds: number;
+  isRemake: boolean;
+  win: boolean;
+  player: Participant;
+  teams: Team[];
+}
+
+export interface SearchResult {
+  player: Player;
+  matches: Match[];
+  hasMore: boolean;
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+  }
+}
+
+export const PAGE_SIZE = 10;
+
+export async function searchPlayer(
+  riotId: string,
+  platform: string,
+  opts: { start?: number; queue?: number; signal?: AbortSignal } = {}
+): Promise<SearchResult> {
+  // Na URL o Riot ID vai como "nome-tag", igual ao op.gg.
+  const slug = riotId.replace("#", "-");
+  const params = new URLSearchParams({
+    platform,
+    start: String(opts.start ?? 0),
+    count: String(PAGE_SIZE),
+  });
+  if (opts.queue !== undefined) params.set("queue", String(opts.queue));
+
+  let res: Response;
+  try {
+    res = await fetch(`/api/lol/search/${encodeURIComponent(slug)}?${params}`, {
+      signal: opts.signal,
+    });
+  } catch (err) {
+    if ((err as Error).name === "AbortError") throw err;
+    throw new ApiError("Nao foi possivel falar com a API. O backend esta rodando?", 0);
+  }
+
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    const message =
+      body?.error ??
+      (res.status >= 500
+        ? "A API respondeu com erro. Confira se o backend esta rodando (npm run dev na raiz)."
+        : `Erro ${res.status}`);
+    throw new ApiError(message, res.status);
+  }
+  return body as SearchResult;
+}
+
+// ------------------------------------------------- Encontros e analise
+
+export interface Encounter {
+  matchId: string;
+  gameStartAt: string;
+  queueId: number;
+  isRemake: boolean;
+  sameTeam: boolean;
+  win: boolean; // resultado do jogador pesquisado
+  championId: number; // campeao do outro jogador
+  championName: string;
+}
+
+export interface FrequentPlayer {
+  puuid: string;
+  riotId: string | null;
+  together: { games: number; wins: number };
+  against: { games: number; wins: number };
+  matchIds: string[];
+}
+
+export interface EncountersResult {
+  storedMatches: number;
+  encounters: Record<string, Encounter[]>;
+  frequent: FrequentPlayer[];
+}
+
+export interface ScanStatus {
+  puuid: string;
+  depth: number;
+  phase: "listing" | "downloading" | "done" | "error";
+  listed: number;
+  missing: number;
+  downloaded: number;
+  error: string | null;
+}
+
+async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(data?.error ?? `Erro ${res.status}`, res.status);
+  return data as T;
+}
+
+export function fetchEncounters(puuid: string, others: string[], signal?: AbortSignal) {
+  return postJson<EncountersResult>("/api/lol/encounters", { puuid, others }, signal);
+}
+
+export function startScan(puuid: string, platform: string, depth: number) {
+  return postJson<ScanStatus>("/api/lol/scan", { puuid, platform, depth });
+}
+
+export async function getScan(puuid: string): Promise<ScanStatus | null> {
+  const res = await fetch(`/api/lol/scan/${encodeURIComponent(puuid)}`);
+  if (!res.ok) return null;
+  return res.json();
+}
+
+// Partidas ja salvas no banco, do ponto de vista de "puuid" (nao gasta a chave).
+export function fetchStoredMatches(puuid: string, ids: string[], signal?: AbortSignal) {
+  return postJson<{ matches: Match[] }>("/api/lol/matches", { puuid, ids }, signal);
+}
+
+// Partida em andamento ({ game: null } se o jogador nao esta jogando).
+export async function fetchLiveGame(puuid: string, platform: string, signal?: AbortSignal) {
+  const res = await fetch(`/api/lol/live/${encodeURIComponent(puuid)}?platform=${encodeURIComponent(platform)}`, { signal });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(body.error ?? `Erro ${res.status}`, res.status);
+  return body as { game: LiveGame | null };
+}
+
+// ------------------------------------------------------- Estatisticas
+
+export interface WinTally {
+  games: number;
+  wins: number;
+  winRate: number;
+}
+
+export interface PlayerStats {
+  timeZone: string;
+  timeZoneLabel: string;
+  games: number;
+  firstGameAt: string | null;
+  lastGameAt: string | null;
+  overview: {
+    wins: number;
+    losses: number;
+    winRate: number;
+    kills: number;
+    deaths: number;
+    assists: number;
+    kda: number;
+    killParticipation: number;
+    damageShare: number;
+    csPerMinute: number;
+    damagePerMinute: number;
+    visionPerMinute: number;
+    goldPerMinute: number;
+    avgDurationSeconds: number;
+  };
+  activity: {
+    heatmap: number[][]; // [dia 0=segunda][hora]
+    heatmapWins: number[][];
+    weekdays: WinTally[];
+    periods: (WinTally & { id: string; label: string; from: number; to: number })[];
+  };
+  durations: (WinTally & { id: string; label: string })[];
+  roles: (WinTally & { position: string })[];
+  champions: {
+    championId: number;
+    name: string;
+    games: number;
+    wins: number;
+    winRate: number;
+    kda: number;
+    kills: number;
+    deaths: number;
+    assists: number;
+    csPerMinute: number;
+    damagePerMinute: number;
+  }[];
+  sessions: {
+    count: number;
+    avgGames: number;
+    byPosition: (WinTally & { position: number })[];
+    afterWin: WinTally;
+    afterLoss: WinTally;
+  };
+  streaks: { longestWin: number; longestLoss: number; current: number };
+  rolling: { window: number; points: { matchId: string; at: string; winRate: number }[] };
+}
+
+export async function fetchStats(puuid: string, platform: string, queue: number | undefined, signal?: AbortSignal) {
+  const sp = new URLSearchParams({ platform });
+  if (queue !== undefined) sp.set("queue", String(queue));
+  const res = await fetch(`/api/lol/stats/${encodeURIComponent(puuid)}?${sp}`, { signal });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(body.error ?? `Erro ${res.status}`, res.status);
+  return body as PlayerStats;
+}

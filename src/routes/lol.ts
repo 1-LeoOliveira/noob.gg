@@ -1,0 +1,277 @@
+import { NextFunction, Request, Response, Router } from "express";
+import {
+  addLolAccount,
+  getLolMatches,
+  InvalidPlatformError,
+  InvalidRiotIdError,
+  listLolAccounts,
+  removeLolAccount,
+  requestLolRefresh,
+  getLiveGame,
+  getStoredMatches,
+  isValidMatchId,
+  searchPlayer,
+} from "../services/lolService";
+import { isCloudDeployment } from "../utils/runtime";
+import { getEncounters, isValidPuuid } from "../services/lolEncounters";
+import { getPlayerStats } from "../services/lolStats";
+import { getScan, MAX_SCAN_DEPTH, startScan } from "../services/lolScan";
+import {
+  isValidPlatform,
+  RiotAuthError,
+  RiotConfigError,
+  RiotNotFoundError,
+  RiotRateLimitError,
+} from "../riot/riotClient";
+import { requireAuth } from "./auth";
+
+export const lolRouter = Router();
+
+function userId(req: Request): string {
+  return (req as Request & { userId: string }).userId;
+}
+
+function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => Promise<unknown>) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    fn(req, res, next).catch(next);
+  };
+}
+
+function handleRiotError(err: unknown, res: Response) {
+  if (err instanceof InvalidRiotIdError || err instanceof InvalidPlatformError) {
+    return res.status(400).json({ error: err.message });
+  }
+  if (err instanceof RiotNotFoundError) {
+    return res.status(404).json({ error: err.message });
+  }
+  if (err instanceof RiotRateLimitError) {
+    return res.status(429).json({ error: err.message });
+  }
+  if (err instanceof RiotConfigError) {
+    return res.status(503).json({ error: err.message });
+  }
+  // A chave e do servidor, nao do usuario logado: 502 em vez de 401, para o
+  // site nao achar que a sessao caiu.
+  if (err instanceof RiotAuthError) {
+    return res.status(502).json({ error: err.message });
+  }
+  return res.status(502).json({ error: err instanceof Error ? err.message : "Erro desconhecido" });
+}
+
+function intParam(raw: unknown, fallback: number, min: number, max: number) {
+  const n = typeof raw === "string" ? Number(raw) : NaN;
+  if (!Number.isInteger(n)) return fallback;
+  return Math.min(Math.max(n, min), max);
+}
+
+// GET /api/lol/search/:riotId?platform=br1&start=0&count=10&queue=420
+// Pesquisa qualquer jogador, como o op.gg. Rodando local (onde fica a chave
+// da Riot) nao exige login: e a ferramenta de pesquisa da interface em
+// lol-web/. Na nuvem exige login, para ninguem de fora gastar a chave.
+const searchAuth = (req: Request, res: Response, next: NextFunction) =>
+  isCloudDeployment() ? requireAuth(req, res, next) : next();
+
+lolRouter.get(
+  "/search/:riotId",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    const queue = intParam(req.query.queue, -1, 0, 100000);
+    const platform = typeof req.query.platform === "string" ? req.query.platform : "br1";
+    try {
+      res.json(
+        await searchPlayer(req.params.riotId, platform, {
+          start: intParam(req.query.start, 0, 0, 1000),
+          count: intParam(req.query.count, 10, 1, 20),
+          queue: queue >= 0 ? queue : undefined,
+        })
+      );
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);
+
+// POST /api/lol/encounters  { "puuid": "...", "others": ["...", "..."] }
+// Para cada jogador em "others": as partidas salvas em que ele e o jogador
+// pesquisado se encontraram (mesmo time ou contra). Tambem devolve os
+// jogadores mais frequentes e quantas partidas do pesquisado estao no banco.
+lolRouter.post(
+  "/encounters",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    const { puuid, others } = req.body ?? {};
+    if (!isValidPuuid(puuid)) {
+      return res.status(400).json({ error: "Campo 'puuid' invalido." });
+    }
+    if (others !== undefined && !Array.isArray(others)) {
+      return res.status(400).json({ error: "Campo 'others' deve ser uma lista de puuids." });
+    }
+    res.json(await getEncounters(puuid, others ?? []));
+  })
+);
+
+// POST /api/lol/matches  { "puuid": "...", "ids": ["BR1_...", ...] }
+// Partidas ja salvas, do ponto de vista de "puuid" (ate 100 por vez).
+lolRouter.post(
+  "/matches",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    const { puuid, ids } = req.body ?? {};
+    if (!isValidPuuid(puuid)) {
+      return res.status(400).json({ error: "Campo 'puuid' invalido." });
+    }
+    if (!Array.isArray(ids) || !ids.every(isValidMatchId)) {
+      return res.status(400).json({ error: "Campo 'ids' deve ser uma lista de ids de partida (ex.: BR1_123)." });
+    }
+    res.json(await getStoredMatches(puuid, ids));
+  })
+);
+
+// GET /api/lol/stats/:puuid?platform=br1&queue=420
+// Estatisticas sobre todas as partidas salvas do jogador (nao consulta a Riot).
+lolRouter.get(
+  "/stats/:puuid",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    const { puuid } = req.params;
+    if (!isValidPuuid(puuid)) {
+      return res.status(400).json({ error: "PUUID invalido." });
+    }
+    const platform = String(req.query.platform ?? "br1").toLowerCase();
+    if (!isValidPlatform(platform)) {
+      return res.status(400).json({ error: "Servidor invalido." });
+    }
+    const queue = intParam(req.query.queue, -1, 0, 100000);
+    res.json(await getPlayerStats(puuid, platform, queue >= 0 ? queue : undefined));
+  })
+);
+
+// GET /api/lol/live/:puuid?platform=br1
+// Partida em andamento do jogador ({ game: null } se nao esta jogando).
+lolRouter.get(
+  "/live/:puuid",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    const { puuid } = req.params;
+    if (!isValidPuuid(puuid)) {
+      return res.status(400).json({ error: "PUUID invalido." });
+    }
+    try {
+      res.json(await getLiveGame(puuid, String(req.query.platform ?? "br1")));
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);
+
+// POST /api/lol/scan  { "puuid": "...", "platform": "br1", "depth": 200 }
+// Comeca a baixar em segundo plano as ultimas `depth` partidas do jogador.
+lolRouter.post(
+  "/scan",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    const { puuid, platform = "br1", depth } = req.body ?? {};
+    if (!isValidPuuid(puuid)) {
+      return res.status(400).json({ error: "Campo 'puuid' invalido." });
+    }
+    if (typeof platform !== "string" || !isValidPlatform(platform)) {
+      return res.status(400).json({ error: "Campo 'platform' invalido." });
+    }
+    const n = Number(depth);
+    if (!Number.isInteger(n) || n < 1) {
+      return res.status(400).json({ error: `Campo 'depth' deve ser um numero de 1 a ${MAX_SCAN_DEPTH}.` });
+    }
+    try {
+      res.status(202).json(startScan(puuid, platform, n));
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);
+
+// GET /api/lol/scan/:puuid - andamento da analise
+lolRouter.get(
+  "/scan/:puuid",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    res.json(getScan(req.params.puuid));
+  })
+);
+
+// Daqui para baixo: contas acompanhadas, sempre com login.
+lolRouter.use(requireAuth);
+
+// GET /api/lol/accounts
+lolRouter.get(
+  "/accounts",
+  asyncHandler(async (req, res) => {
+    res.json(await listLolAccounts(userId(req)));
+  })
+);
+
+// POST /api/lol/accounts  { "riotId": "zero respect#0000", "platform": "br1" }
+lolRouter.post(
+  "/accounts",
+  asyncHandler(async (req, res) => {
+    const { riotId, platform } = req.body ?? {};
+    if (!riotId || typeof riotId !== "string") {
+      return res.status(400).json({ error: "Campo 'riotId' e obrigatorio (ex.: \"nome#tag\")." });
+    }
+    if (platform !== undefined && typeof platform !== "string") {
+      return res.status(400).json({ error: "Campo 'platform' deve ser texto (ex.: \"br1\")." });
+    }
+    try {
+      res.status(201).json(await addLolAccount(userId(req), riotId, platform ?? "br1"));
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);
+
+// GET /api/lol/accounts/:riotId/matches?start=0&count=20&queue=420
+// :riotId no formato "nome-tag" (ex.: /api/lol/accounts/zero%20respect-0000/matches)
+lolRouter.get(
+  "/accounts/:riotId/matches",
+  asyncHandler(async (req, res) => {
+    const queue = intParam(req.query.queue, -1, 0, 100000);
+    try {
+      const result = await getLolMatches(userId(req), req.params.riotId, {
+        start: intParam(req.query.start, 0, 0, 10000),
+        count: intParam(req.query.count, 20, 1, 50),
+        queue: queue >= 0 ? queue : undefined,
+      });
+      if (!result) return res.status(404).json({ error: "Conta do LoL nao cadastrada." });
+      res.json(result);
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);
+
+// POST /api/lol/accounts/:riotId/refresh
+lolRouter.post(
+  "/accounts/:riotId/refresh",
+  asyncHandler(async (req, res) => {
+    try {
+      const result = await requestLolRefresh(userId(req), req.params.riotId);
+      if (!result) return res.status(404).json({ error: "Conta do LoL nao cadastrada." });
+      res.json(result);
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);
+
+// DELETE /api/lol/accounts/:riotId
+lolRouter.delete(
+  "/accounts/:riotId",
+  asyncHandler(async (req, res) => {
+    try {
+      const removed = await removeLolAccount(userId(req), req.params.riotId);
+      if (!removed) return res.status(404).json({ error: "Conta do LoL nao cadastrada." });
+      res.status(204).send();
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);

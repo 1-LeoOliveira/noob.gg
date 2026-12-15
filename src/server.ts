@@ -4,6 +4,7 @@ import cookieParser from "cookie-parser";
 import path from "path";
 import { authRouter } from "./routes/auth";
 import { profilesRouter } from "./routes/profiles";
+import { lolRouter } from "./routes/lol";
 import { log } from "./utils/logger";
 
 interface CreateServerOptions {
@@ -40,12 +41,20 @@ export function createServer(options: CreateServerOptions = {}) {
         "GET /api/profiles/:username/history?range=30m|1h|24h|7d": "historico de seguidores",
         "POST /api/profiles/:username/refresh": "pede uma coleta manual",
         "DELETE /api/profiles/:username": "para de monitorar o perfil",
+        "GET /api/lol/search/:nome-tag?platform=br1&start=0&count=10&queue=420":
+          "pesquisa qualquer jogador na Riot (local: sem login)",
+        "GET /api/lol/accounts":"lista as contas do LoL acompanhadas",
+        "POST /api/lol/accounts": 'cadastra uma conta, body: { "riotId": "nome#tag", "platform": "br1" }',
+        "GET /api/lol/accounts/:nome-tag/matches?start=0&count=20&queue=420": "historico de partidas",
+        "POST /api/lol/accounts/:nome-tag/refresh": "pede uma coleta manual das partidas",
+        "DELETE /api/lol/accounts/:nome-tag": "para de acompanhar a conta",
       },
     });
   });
 
   app.use("/api/auth", authRouter);
   app.use("/api/profiles", profilesRouter);
+  app.use("/api/lol", lolRouter);
 
   // Rede de seguranca: qualquer erro nao tratado num handler cai aqui em vez
   // de derrubar o processo inteiro.

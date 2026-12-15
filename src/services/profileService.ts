@@ -2,6 +2,7 @@ import { prisma } from "../db";
 import { fetchInstagramProfile, isValidInstagramUsername } from "../scraper/instagram";
 import { computeCandles, computeProfileStats } from "./statsService";
 import { log } from "../utils/logger";
+import { isCloudDeployment } from "../utils/runtime";
 
 export class InvalidUsernameError extends Error {
   constructor(username: string) {
@@ -14,14 +15,6 @@ export class InvalidUsernameError extends Error {
 
 function cleanUsername(username: string) {
   return username.trim().replace(/^@/, "");
-}
-
-// Na Vercel (nuvem), ninguem deve acessar o Instagram diretamente - o IP de
-// datacenter leva bloqueio facil. So o worker local (processo rodando na
-// maquina de quem mantem o projeto) realmente faz scraping; a nuvem apenas
-// registra pedidos de coleta, que o worker local atende no proximo ciclo.
-function isCloudDeployment() {
-  return process.env.VERCEL === "1";
 }
 
 export async function addProfile(userId: string, username: string) {

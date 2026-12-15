@@ -1,0 +1,116 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Banco falso em memoria: so o que a analise de historico usa.
+const db = vi.hoisted(() => {
+  const stored = new Set<string>();
+  const prisma = {
+    lolMatch: {
+      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
+        where.id.in.filter((id) => stored.has(id)).map((id) => ({ id })),
+      createMany: async ({ data }: { data: { id: string }[] }) => {
+        data.forEach((m) => stored.add(m.id));
+        return { count: data.length };
+      },
+    },
+    lolParticipant: {
+      createMany: async ({ data }: { data: unknown[] }) => ({ count: data.length }),
+    },
+    $transaction: (ops: Promise<unknown>[]) => Promise.all(ops),
+  };
+  return { stored, prisma };
+});
+
+vi.mock("../db", () => ({ prisma: db.prisma }));
+
+import { MAX_SCAN_DEPTH, runScan, ScanStatus } from "./lolScan";
+import { RiotAuthError, RiotClient } from "../riot/riotClient";
+import { fakeMatch, fakeParticipant } from "../riot/testFixtures";
+
+// Historico falso com `total` partidas, da mais nova (BR1_total) para a mais velha.
+function fakeClient(total: number, opts: { failOnMatch?: boolean } = {}) {
+  const pages: { start: number; count: number }[] = [];
+  const all = Array.from({ length: total }, (_, i) => `BR1_${total - i}`);
+  const client = {
+    backgroundIntervalMs: () => 1700,
+    getMatchIds: async (_p: string, _puuid: string, q: { start: number; count: number }) => {
+      pages.push(q);
+      return all.slice(q.start, q.start + q.count);
+    },
+    getMatch: async (_p: string, id: string) => {
+      if (opts.failOnMatch) throw new RiotAuthError(403);
+      return fakeMatch(id, [fakeParticipant("p1")]);
+    },
+  };
+  return { client: client as unknown as RiotClient, pages };
+}
+
+function status(depth: number): ScanStatus {
+  return {
+    puuid: "p1",
+    platform: "br1",
+    depth,
+    phase: "listing",
+    listed: 0,
+    missing: 0,
+    downloaded: 0,
+    error: null,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+  };
+}
+
+const noSleep = async () => {};
+
+beforeEach(() => db.stored.clear());
+
+describe("runScan", () => {
+  it("lists in pages of 100 and downloads only what is missing", async () => {
+    db.stored.add("BR1_250");
+    db.stored.add("BR1_249");
+    const { client, pages } = fakeClient(250);
+    const s = status(130);
+
+    await runScan(s, client, noSleep);
+
+    expect(pages).toEqual([
+      { start: 0, count: 100 },
+      { start: 100, count: 30 },
+    ]);
+    expect(s).toMatchObject({ phase: "done", listed: 130, missing: 128, downloaded: 128, error: null });
+    expect(db.stored.size).toBe(130);
+    expect(s.finishedAt).not.toBeNull();
+  });
+
+  it("stops listing when the history ends", async () => {
+    const { client, pages } = fakeClient(40);
+    const s = status(300);
+
+    await runScan(s, client, noSleep);
+
+    expect(pages).toEqual([{ start: 0, count: 100 }]);
+    expect(s).toMatchObject({ phase: "done", listed: 40, downloaded: 40 });
+  });
+
+  it("paces the downloads below the key's limit", async () => {
+    const waits: number[] = [];
+    const { client } = fakeClient(25);
+    await runScan(status(25), client, async (ms) => {
+      waits.push(ms);
+    });
+    // 25 partidas em lotes de 10: espera depois do 1o e do 2o lote, nao do ultimo.
+    expect(waits.length).toBe(2);
+    expect(waits.every((ms) => ms > 10 * 1700 - 1000)).toBe(true);
+  });
+
+  it("records errors such as an expired key", async () => {
+    const { client } = fakeClient(5, { failOnMatch: true });
+    const s = status(5);
+    await runScan(s, client, noSleep);
+    expect(s.phase).toBe("error");
+    expect(s.error).toMatch(/24h/);
+  });
+
+  it("caps how far back a scan can go", () => {
+    expect(MAX_SCAN_DEPTH).toBe(1000);
+  });
+});
