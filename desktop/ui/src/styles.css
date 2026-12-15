@@ -1,0 +1,532 @@
+:root {
+  --bg: #0d0e10;
+  --surface: #16171a;
+  --surface-2: #1d1f23;
+  --line: #25272c;
+  --line-strong: #33363c;
+  --ink: #ededee;
+  --muted: #8d9097;
+  --accent: #6f9cff;
+  --accept: #2fbf8a;
+  --ban: #ff6b70;
+  --warn: #f2a654;
+  --radius: 14px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  color-scheme: dark;
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  -webkit-tap-highlight-color: transparent;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+}
+
+h1,
+h2,
+p {
+  margin: 0;
+}
+
+h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+h2 {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.small {
+  font-size: 13px;
+}
+
+.mono {
+  font-family: ui-monospace, "Cascadia Mono", monospace;
+}
+
+.error {
+  color: var(--ban);
+  font-size: 13px;
+}
+
+.ok {
+  color: var(--accept);
+}
+
+.logo {
+  height: 30px;
+  width: auto;
+}
+
+.icon {
+  display: block;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--surface-2);
+  object-fit: cover;
+}
+
+.icon--empty {
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+}
+
+/* ------------------------------------------------------------ Estrutura */
+
+.phone,
+.desk {
+  display: grid;
+  gap: 12px;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: max(14px, env(safe-area-inset-top)) 14px max(24px, env(safe-area-inset-bottom));
+}
+
+.phone-head,
+.desk-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 2px;
+}
+
+.pill {
+  overflow: hidden;
+  max-width: 60%;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill--ok {
+  border-color: color-mix(in srgb, var(--accept) 40%, transparent);
+  color: var(--accept);
+}
+
+.pill--ok::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 999px;
+  background: currentColor;
+  vertical-align: 1px;
+}
+
+.card {
+  display: grid;
+  gap: 10px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  animation: rise 400ms var(--ease) both;
+}
+
+.center {
+  justify-items: center;
+  text-align: center;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* --------------------------------------------------------------- Botoes */
+
+.btn {
+  min-height: 48px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    transform 150ms var(--ease),
+    background-color 150ms ease-out,
+    opacity 150ms ease-out;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.btn--primary {
+  background: var(--accent);
+  color: #08101f;
+}
+
+.btn--accept {
+  width: 100%;
+  min-height: 64px;
+  background: var(--accept);
+  color: #04150e;
+  font-size: 20px;
+}
+
+.btn--ban {
+  background: var(--ban);
+  color: #210607;
+}
+
+.btn--ghost {
+  border-color: var(--line-strong);
+  background: transparent;
+}
+
+.ready .btn--ghost {
+  width: 100%;
+}
+
+/* ---------------------------------------------------------------- Toggle */
+
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  cursor: pointer;
+}
+
+.toggle-row > span {
+  display: grid;
+  gap: 3px;
+}
+
+.toggle-label {
+  font-weight: 600;
+}
+
+.toggle {
+  position: relative;
+  width: 50px;
+  height: 30px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--line-strong);
+  cursor: pointer;
+  transition: background-color 200ms ease-out;
+}
+
+.toggle.is-on {
+  background: var(--accept);
+}
+
+.toggle-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: #fff;
+  transition: transform 250ms cubic-bezier(0.34, 1.36, 0.64, 1);
+}
+
+.toggle.is-on .toggle-thumb {
+  transform: translateX(20px);
+}
+
+/* ------------------------------------------------------ Fila e partida */
+
+.radar {
+  width: 44px;
+  height: 44px;
+  border: 2px solid var(--accent);
+  border-radius: 999px;
+  animation: radar 1.6s ease-out infinite;
+}
+
+@keyframes radar {
+  from {
+    opacity: 1;
+    transform: scale(0.5);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.3);
+  }
+}
+
+.ready {
+  gap: 14px;
+  padding: 24px 18px;
+  border-color: color-mix(in srgb, var(--accept) 45%, transparent);
+}
+
+.ready h1 {
+  font-size: 26px;
+}
+
+.ready-timer {
+  overflow: hidden;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+}
+
+.ready-timer span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accept);
+  transition: width 250ms linear;
+}
+
+/* ------------------------------------------------- Selecao de campeoes */
+
+.cs-head {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+.cs-head > div {
+  display: grid;
+  gap: 4px;
+}
+
+.cs-clock {
+  min-width: 52px;
+  font-size: 30px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  text-align: right;
+}
+
+.cs-clock.is-low {
+  color: var(--ban);
+}
+
+.teams {
+  gap: 12px;
+}
+
+.team {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.team li {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.team li.is-me {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.team li.is-me .icon {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.team--enemy {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.is-intent {
+  opacity: 0.45;
+}
+
+.is-banned {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.bans {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.bans .muted {
+  margin-right: 4px;
+}
+
+.search {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+}
+
+.search:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.champ-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
+  gap: 8px;
+  max-height: 46vh;
+  padding: 0;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+  overscroll-behavior: contain;
+}
+
+.champ {
+  display: grid;
+  width: 100%;
+  justify-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.champ span {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.champ.is-chosen {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--ink);
+}
+
+.picker-bar {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  background: var(--surface);
+}
+
+.picker-bar .btn {
+  width: 100%;
+}
+
+/* ------------------------------------------------------ Runas e feiticos */
+
+.loadout-row {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.runes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.runes .icon {
+  border-radius: 999px;
+  background: transparent;
+}
+
+.runes .is-secondary {
+  opacity: 0.8;
+}
+
+.warn {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+}
+
+/* ------------------------------------------------------------ Janela PC */
+
+.desk-pair {
+  justify-items: center;
+  text-align: center;
+}
+
+.qr {
+  width: 220px;
+  height: 220px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.desk-phase {
+  padding: 0 4px;
+}
+
+.desk-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .radar {
+    animation: none;
+  }
+
+  .btn,
+  .toggle,
+  .toggle-thumb,
+  .ready-timer span {
+    transition: none;
+  }
+}

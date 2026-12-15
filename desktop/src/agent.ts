@@ -1,0 +1,280 @@
+import { EventEmitter } from "events";
+import { findClient, Lcu, LcuError, LcuEvent } from "./lcu";
+import {
+  BuildRunePage,
+  champSelectView,
+  ChampSelectView,
+  RawReadyCheck,
+  RawSession,
+  readyCheckView,
+  ReadyCheckView,
+  RUNE_PAGE_PREFIX,
+  runePageBody,
+} from "./views";
+
+// Acompanha o cliente do LoL e guarda o estado que o celular mostra: a fase
+// (lobby, fila, aviso de partida, selecao, em jogo), o aviso de partida e a
+// selecao de campeoes. Tambem executa as acoes que o celular pede, so as da
+// lista abaixo: o celular nunca fala direto com o cliente.
+
+export interface AgentState {
+  client: "searching" | "connected";
+  summoner: string | null;
+  phase: string; // None, Lobby, Matchmaking, ReadyCheck, ChampSelect, InProgress...
+  readyCheck: ReadyCheckView | null;
+  champSelect: ChampSelectView | null;
+  autoAccept: boolean;
+}
+
+export interface AgentOptions {
+  autoAccept: boolean;
+  onAutoAcceptChange?: (on: boolean) => void;
+  noobggUrl?: string;
+  findClient?: typeof findClient;
+  connect?: (auth: { port: number; password: string }) => Lcu;
+}
+
+const SEARCH_EVERY_MS = 3000;
+// Espera um pouco antes de aceitar sozinho, para dar tempo de ver o aviso.
+const AUTO_ACCEPT_DELAY_MS = 1500;
+
+export class Agent extends EventEmitter {
+  state: AgentState;
+  private lcu: Lcu | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  private autoAcceptTimer: NodeJS.Timeout | null = null;
+  private stopped = false;
+  private suggestions = new Map<string, { at: number; data: unknown }>();
+
+  constructor(private opts: AgentOptions) {
+    super();
+    this.state = {
+      client: "searching",
+      summoner: null,
+      phase: "None",
+      readyCheck: null,
+      champSelect: null,
+      autoAccept: opts.autoAccept,
+    };
+  }
+
+  start() {
+    this.stopped = false;
+    void this.search();
+  }
+
+  stop() {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.lcu?.close();
+    this.lcu = null;
+  }
+
+  private set(patch: Partial<AgentState>) {
+    this.state = { ...this.state, ...patch };
+    this.emit("change", this.state);
+  }
+
+  // Procura o cliente a cada poucos segundos ate achar.
+  private async search() {
+    if (this.stopped || this.lcu) return;
+    try {
+      const auth = await (this.opts.findClient ?? findClient)();
+      if (auth) {
+        const lcu = this.opts.connect ? this.opts.connect(auth) : new Lcu(auth);
+        await lcu.connect();
+        this.lcu = lcu;
+        lcu.on("event", (e: LcuEvent) => this.onEvent(e));
+        lcu.on("close", () => this.onClose());
+        await this.loadAll();
+        return;
+      }
+    } catch {
+      // cliente abrindo ou fechando: tenta de novo
+      this.lcu?.close();
+      this.lcu = null;
+    }
+    this.timer = setTimeout(() => void this.search(), SEARCH_EVERY_MS);
+  }
+
+  private onClose() {
+    this.lcu = null;
+    this.set({ client: "searching", summoner: null, phase: "None", readyCheck: null, champSelect: null });
+    this.timer = setTimeout(() => void this.search(), SEARCH_EVERY_MS);
+  }
+
+  private async loadAll() {
+    const lcu = this.lcu!;
+    const [me, phase, ready, session] = await Promise.all([
+      lcu.get<{ gameName?: string; displayName?: string }>("/lol-summoner/v1/current-summoner"),
+      lcu.get<string>("/lol-gameflow/v1/gameflow-phase"),
+      lcu.get<RawReadyCheck>("/lol-matchmaking/v1/ready-check"),
+      lcu.get<RawSession>("/lol-champ-select/v1/session"),
+    ]);
+    const now = Date.now();
+    this.set({
+      client: "connected",
+      summoner: me?.gameName || me?.displayName || null,
+      phase: phase ?? "None",
+      readyCheck: phase === "ReadyCheck" ? readyCheckView(ready, now) : null,
+      champSelect: phase === "ChampSelect" ? champSelectView(session, now) : null,
+    });
+    this.maybeAutoAccept();
+  }
+
+  private onEvent(e: LcuEvent) {
+    const now = Date.now();
+    const gone = e.eventType === "Delete";
+    if (e.uri === "/lol-gameflow/v1/gameflow-phase") {
+      const phase = typeof e.data === "string" ? e.data : "None";
+      this.set({
+        phase,
+        readyCheck: phase === "ReadyCheck" ? this.state.readyCheck : null,
+        champSelect: phase === "ChampSelect" ? this.state.champSelect : null,
+      });
+    } else if (e.uri === "/lol-matchmaking/v1/ready-check") {
+      this.set({ readyCheck: gone ? null : readyCheckView(e.data as RawReadyCheck, now) });
+      this.maybeAutoAccept();
+    } else if (e.uri === "/lol-champ-select/v1/session") {
+      this.set({ champSelect: gone ? null : champSelectView(e.data as RawSession, now) });
+    }
+  }
+
+  private maybeAutoAccept() {
+    const rc = this.state.readyCheck;
+    if (!this.state.autoAccept || !rc || rc.state !== "InProgress" || rc.response !== "None") return;
+    if (this.autoAcceptTimer) return;
+    this.autoAcceptTimer = setTimeout(() => {
+      this.autoAcceptTimer = null;
+      const now = this.state.readyCheck;
+      if (this.state.autoAccept && now?.state === "InProgress" && now.response === "None") {
+        void this.lcu?.request("POST", "/lol-matchmaking/v1/ready-check/accept").catch(() => {});
+      }
+    }, AUTO_ACCEPT_DELAY_MS);
+  }
+
+  setAutoAccept(on: boolean) {
+    this.set({ autoAccept: on });
+    this.opts.onAutoAcceptChange?.(on);
+    this.maybeAutoAccept();
+  }
+
+  // ------------------------------------------------------------ Acoes
+
+  private client() {
+    if (!this.lcu) throw new Error("O cliente do LoL não está aberto.");
+    return this.lcu;
+  }
+
+  private action(id: unknown) {
+    const a = this.state.champSelect?.myAction;
+    if (!a || a.id !== id) throw new Error("Não é a sua vez agora.");
+    return a;
+  }
+
+  async run(name: string, args: Record<string, unknown> = {}): Promise<unknown> {
+    const num = (k: string) => {
+      const v = Number(args[k]);
+      if (!Number.isInteger(v) || v < 0) throw new Error(`Valor inválido: ${k}`);
+      return v;
+    };
+    switch (name) {
+      case "setAutoAccept":
+        this.setAutoAccept(Boolean(args.on));
+        return null;
+      case "accept":
+        return this.client().request("POST", "/lol-matchmaking/v1/ready-check/accept");
+      case "decline":
+        return this.client().request("POST", "/lol-matchmaking/v1/ready-check/decline");
+      case "champions": {
+        // Campeoes que da para escolher e banir agora.
+        const lcu = this.client();
+        const [pick, ban] = await Promise.all([
+          lcu.get<number[]>("/lol-champ-select/v1/pickable-champion-ids"),
+          lcu.get<number[]>("/lol-champ-select/v1/bannable-champion-ids"),
+        ]);
+        return { pick: pick ?? [], ban: ban ?? [] };
+      }
+      case "hover": {
+        const a = this.action(num("actionId"));
+        return this.client().request("PATCH", `/lol-champ-select/v1/session/actions/${a.id}`, {
+          championId: num("championId"),
+        });
+      }
+      case "lock": {
+        const a = this.action(num("actionId"));
+        const lcu = this.client();
+        await lcu.request("PATCH", `/lol-champ-select/v1/session/actions/${a.id}`, { championId: num("championId") });
+        return lcu.request("POST", `/lol-champ-select/v1/session/actions/${a.id}/complete`);
+      }
+      case "setSpells":
+        return this.client().request("PATCH", "/lol-champ-select/v1/session/my-selection", {
+          spell1Id: num("spell1Id"),
+          spell2Id: num("spell2Id"),
+        });
+      case "runePages": {
+        const pages = await this.client().get<
+          { id: number; name: string; current: boolean; isDeletable: boolean; primaryStyleId: number; selectedPerkIds: number[] }[]
+        >("/lol-perks/v1/pages");
+        return (pages ?? [])
+          .filter((p) => p.isDeletable || p.current)
+          .map((p) => ({ id: p.id, name: p.name, current: p.current, keystone: p.selectedPerkIds?.[0] ?? null }));
+      }
+      case "setRunePage":
+        return this.client().request("PUT", "/lol-perks/v1/currentpage", num("id"));
+      case "applyRunes":
+        return this.applyRunes(String(args.name ?? ""), args.page as BuildRunePage, Boolean(args.replaceCurrent));
+      case "suggestion":
+        return this.suggestion(num("championId"), String(args.position ?? ""));
+      default:
+        throw new Error(`Ação desconhecida: ${name}`);
+    }
+  }
+
+  // Cria (ou troca) a pagina "noob.gg ..." e deixa como atual. Se o cliente
+  // nao tiver espaco, so substitui a pagina atual quando o celular pede.
+  private async applyRunes(name: string, page: BuildRunePage, replaceCurrent: boolean) {
+    const lcu = this.client();
+    const body = runePageBody(name, page);
+    const pages =
+      (await lcu.get<{ id: number; name: string; current: boolean; isDeletable: boolean }[]>("/lol-perks/v1/pages")) ?? [];
+    const ours = pages.find((p) => p.isDeletable && p.name.startsWith(RUNE_PAGE_PREFIX));
+    if (ours) await lcu.request("DELETE", `/lol-perks/v1/pages/${ours.id}`);
+    try {
+      return await lcu.request("POST", "/lol-perks/v1/pages", body);
+    } catch (err) {
+      const current = pages.find((p) => p.current && p.isDeletable && p.id !== ours?.id);
+      if (!replaceCurrent || !current || !(err instanceof LcuError)) {
+        throw new Error("Sem espaço para outra página de runas.", { cause: err });
+      }
+      await lcu.request("DELETE", `/lol-perks/v1/pages/${current.id}`);
+      return lcu.request("POST", "/lol-perks/v1/pages", body);
+    }
+  }
+
+  // Runas e feiticos dos Desafiantes para o campeao (API do noob.gg).
+  private async suggestion(championId: number, position: string) {
+    const key = `${championId}:${position}`;
+    const hit = this.suggestions.get(key);
+    if (hit && Date.now() - hit.at < 10 * 60_000) return hit.data;
+    const base = this.opts.noobggUrl ?? "https://noobgg.vercel.app";
+    const sp = new URLSearchParams({ platform: "all" });
+    if (position) sp.set("position", position);
+    const res = await fetch(`${base}/api/lol/builds/${championId}?${sp}`, { signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error("Não foi possível buscar a build no noob.gg.");
+    const b = (await res.json()) as {
+      games: number;
+      position: string | null;
+      runePages: { key: BuildRunePage; games: number; wins: number }[];
+      spells: { key: number[]; games: number; wins: number }[];
+    };
+    const data = {
+      games: b.games,
+      position: b.position,
+      runePage: b.runePages[0] ?? null,
+      spells: b.spells[0] ?? null,
+    };
+    this.suggestions.set(key, { at: Date.now(), data });
+    return data;
+  }
+}
