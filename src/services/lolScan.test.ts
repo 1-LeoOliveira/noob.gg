@@ -22,22 +22,27 @@ const db = vi.hoisted(() => {
 
 vi.mock("../db", () => ({ prisma: db.prisma }));
 
-import { MAX_SCAN_DEPTH, runScan, ScanStatus } from "./lolScan";
-import { RiotAuthError, RiotClient } from "../riot/riotClient";
+import { MAX_SCAN_DEPTH, runScan, scanStep, ScanStatus } from "./lolScan";
+import { RiotAuthError, RiotClient, RiotRateLimitError } from "../riot/riotClient";
 import { fakeMatch, fakeParticipant } from "../riot/testFixtures";
 
 // Historico falso com `total` partidas, da mais nova (BR1_total) para a mais velha.
-function fakeClient(total: number, opts: { failOnMatch?: boolean } = {}) {
+function fakeClient(
+  total: number,
+  opts: { failOnMatch?: boolean; rateLimitOnMatch?: boolean; capacity?: () => { free: number; waitMs: number } } = {}
+) {
   const pages: { start: number; count: number }[] = [];
   const all = Array.from({ length: total }, (_, i) => `BR1_${total - i}`);
   const client = {
     backgroundIntervalMs: () => 1700,
+    limiterCapacity: opts.capacity ?? (() => ({ free: 20, waitMs: 0 })),
     getMatchIds: async (_p: string, _puuid: string, q: { start: number; count: number }) => {
       pages.push(q);
       return all.slice(q.start, q.start + q.count);
     },
     getMatch: async (_p: string, id: string) => {
       if (opts.failOnMatch) throw new RiotAuthError(403);
+      if (opts.rateLimitOnMatch) throw new RiotRateLimitError();
       return fakeMatch(id, [fakeParticipant("p1")]);
     },
   };
@@ -112,5 +117,59 @@ describe("runScan", () => {
 
   it("caps how far back a scan can go", () => {
     expect(MAX_SCAN_DEPTH).toBe(1000);
+  });
+});
+
+describe("scanStep (modo em etapas, para a nuvem)", () => {
+  it("downloads everything missing when it fits in the time budget", async () => {
+    db.stored.add("BR1_30");
+    const { client } = fakeClient(30);
+
+    const s = await scanStep("p1", "br1", 30, { client });
+
+    expect(s).toMatchObject({ mode: "steps", phase: "done", listed: 30, missing: 29, downloaded: 29, remaining: 0 });
+    expect(db.stored.size).toBe(30);
+  });
+
+  it("stops at the time budget and reports what is left; the next step resumes", async () => {
+    const { client } = fakeClient(20);
+    let t = 0;
+    const now = () => (t += 1000); // cada leitura do relogio avanca 1s
+
+    const first = await scanStep("p1", "br1", 20, { client, budgetMs: 3500, now });
+    expect(first.phase).toBe("downloading");
+    expect(first.remaining).toBeGreaterThan(0);
+    expect(first.downloaded + (first.remaining ?? 0)).toBe(20);
+
+    const second = await scanStep("p1", "br1", 20, { client });
+    expect(second).toMatchObject({ phase: "done", missing: first.remaining, remaining: 0 });
+    expect(db.stored.size).toBe(20);
+  });
+
+  it("waits for the key limit instead of blocking the function", async () => {
+    const { client } = fakeClient(10, { capacity: () => ({ free: 0, waitMs: 42_000 }) });
+
+    const s = await scanStep("p1", "br1", 10, { client });
+
+    expect(s).toMatchObject({ phase: "downloading", downloaded: 0, remaining: 10, retryInMs: 42_000 });
+  });
+
+  it("treats a Riot 429 as 'try again later', not as a failure", async () => {
+    const { client } = fakeClient(5, { rateLimitOnMatch: true });
+
+    const s = await scanStep("p1", "br1", 5, { client });
+
+    expect(s.phase).toBe("downloading");
+    expect(s.error).toBeNull();
+    expect(s.retryInMs).toBe(10_000);
+  });
+
+  it("reports other errors", async () => {
+    const { client } = fakeClient(5, { failOnMatch: true });
+
+    const s = await scanStep("p1", "br1", 5, { client });
+
+    expect(s.phase).toBe("error");
+    expect(s.error).toBeTruthy();
   });
 });

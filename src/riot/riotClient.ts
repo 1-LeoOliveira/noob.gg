@@ -174,6 +174,23 @@ export class RateLimiter {
       await this.sleep(waitMs + 10);
     }
   }
+
+  // Quantas requisicoes cabem agora sem esperar e, se nenhuma couber, quanto
+  // falta para abrir vaga. Nao reserva nada.
+  capacity(): { free: number; waitMs: number } {
+    const now = this.now();
+    let free = Infinity;
+    let waitMs = 0;
+    for (const w of this.windows) {
+      const inWindow = this.timestamps.filter((t) => now - t < w.windowMs);
+      free = Math.min(free, w.limit - inWindow.length);
+      if (inWindow.length >= w.limit) {
+        const oldest = inWindow[inWindow.length - w.limit];
+        waitMs = Math.max(waitMs, oldest + w.windowMs - now);
+      }
+    }
+    return { free: Math.max(free, 0), waitMs };
+  }
 }
 
 // ------------------------------------------------------------------ Tipos
@@ -301,6 +318,9 @@ export interface RiotClientOptions {
   sleep?: Sleep;
   now?: () => number;
   maxRetries?: number;
+  // Espera maxima aceita num 429 antes de desistir com RiotRateLimitError.
+  // Na Vercel cada chamada tem 30s; esperar 100s do Retry-After derrubaria a funcao.
+  maxRetryWaitMs?: number;
 }
 
 export interface MatchIdsQuery {
@@ -325,6 +345,10 @@ export class RiotClient {
 
   // Intervalo medio entre requisicoes para um trabalho de fundo usar so uma
   // fracao (share) do limite da chave, deixando folga para as pesquisas.
+  limiterCapacity() {
+    return this.limiter.capacity();
+  }
+
   backgroundIntervalMs(share = 0.7): number {
     const limits = this.options.limits ?? DEV_KEY_LIMITS;
     const slowest = Math.max(...limits.map((w) => w.windowMs / w.limit));
@@ -358,6 +382,10 @@ export class RiotClient {
       const retryAfter = Number(res.headers["retry-after"]);
       const delayMs =
         res.status === 429 && retryAfter > 0 ? retryAfter * 1000 : 1000 * 2 ** attempt;
+      if (delayMs > (this.options.maxRetryWaitMs ?? Infinity)) {
+        if (res.status === 429) throw new RiotRateLimitError();
+        throw new Error(`Resposta inesperada da API da Riot (status ${res.status}) em ${path}.`);
+      }
       log.warn("API da Riot pediu para esperar, tentando de novo", {
         status: res.status,
         path,
@@ -457,7 +485,11 @@ export function getRiotClient(): RiotClient {
   const apiKey = process.env.RIOT_API_KEY?.trim();
   if (!apiKey) throw new RiotConfigError();
   if (!sharedClient || sharedKey !== apiKey) {
-    sharedClient = new RiotClient({ apiKey, limits: parseRateLimits(process.env.RIOT_RATE_LIMIT) });
+    sharedClient = new RiotClient({
+      apiKey,
+      limits: parseRateLimits(process.env.RIOT_RATE_LIMIT),
+      maxRetryWaitMs: process.env.VERCEL === "1" ? 8_000 : undefined,
+    });
     sharedKey = apiKey;
   }
   return sharedClient;

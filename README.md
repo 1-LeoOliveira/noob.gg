@@ -38,7 +38,23 @@ npm run dev              # sobe o worker + dashboard em http://localhost:3000
 que o deploy na Vercel vai usar (ex.: Neon) - e esse banco compartilhado que
 liga as duas partes.
 
-## Deploy na Vercel
+## Deploy na Vercel (noob.gg)
+
+O `vercel.json` publica num projeto so a interface `lol-web/` (Vite, servida
+pela CDN na raiz do site) e a API Express (funcao `api/index.ts`, em `/api`).
+No projeto da Vercel, deixe **Root Directory = `./`** e o preset em
+**Other**: o `vercel.json` ja define instalacao, build e pasta de saida.
+
+Na nuvem a pesquisa do LoL e publica, sem login, com um limite de chamadas por
+IP (`LOL_IP_LIMIT_PER_MIN`, padrao 60). "Analisar mais 100 partidas" anda em
+etapas curtas pedidas pelo navegador (cada funcao da Vercel tem no maximo
+30s), entao a pagina precisa ficar aberta ate terminar.
+
+Variaveis do projeto na Vercel: `DATABASE_URL`, `DIRECT_URL`,
+`RIOT_API_KEY` e `JWT_SECRET` (so para as rotas com login). A chave de
+desenvolvimento da Riot expira a cada 24h e nao e permitida em site aberto ao
+publico: para manter o noob.gg no ar, registre o produto no portal da Riot e
+use a chave de produto (ajuste `RIOT_RATE_LIMIT` aos limites dela).
 
 1. Importe o repositorio em [vercel.com/new](https://vercel.com/new).
 2. Configure as variaveis de ambiente do projeto (**Settings → Environment

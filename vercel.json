@@ -1,5 +1,9 @@
 {
-  "redirects": [{ "source": "/", "destination": "/index.html", "permanent": false }],
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm install && npm ci --prefix lol-web",
+  "buildCommand": "npm run build --prefix lol-web",
+  "outputDirectory": "lol-web/dist",
   "rewrites": [
     { "source": "/health", "destination": "/api" },
     { "source": "/api/(.*)", "destination": "/api" }

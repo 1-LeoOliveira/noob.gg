@@ -15,7 +15,7 @@ import {
 import { isCloudDeployment } from "../utils/runtime";
 import { getEncounters, isValidPuuid } from "../services/lolEncounters";
 import { getPlayerStats } from "../services/lolStats";
-import { getScan, MAX_SCAN_DEPTH, startScan } from "../services/lolScan";
+import { getScan, MAX_SCAN_DEPTH, scanStep, startScan } from "../services/lolScan";
 import {
   isValidPlatform,
   RiotAuthError,
@@ -64,12 +64,34 @@ function intParam(raw: unknown, fallback: number, min: number, max: number) {
   return Math.min(Math.max(n, min), max);
 }
 
-// GET /api/lol/search/:riotId?platform=br1&start=0&count=10&queue=420
-// Pesquisa qualquer jogador, como o op.gg. Rodando local (onde fica a chave
-// da Riot) nao exige login: e a ferramenta de pesquisa da interface em
-// lol-web/. Na nuvem exige login, para ninguem de fora gastar a chave.
-const searchAuth = (req: Request, res: Response, next: NextFunction) =>
-  isCloudDeployment() ? requireAuth(req, res, next) : next();
+// As rotas de pesquisa sao publicas (e o site noob.gg), sem login. Para uma
+// pessoa so nao gastar sozinha o limite da chave da Riot, cada IP tem um
+// teto de chamadas por minuto. Na Vercel o contador vive em cada instancia
+// da funcao, entao e uma protecao aproximada, nao exata.
+const IP_LIMIT = Number(process.env.LOL_IP_LIMIT_PER_MIN) || 60;
+const IP_WINDOW_MS = 60_000;
+const ipHits = new Map<string, number[]>();
+
+export function clientIp(req: Request): string {
+  const fwd = req.headers["x-forwarded-for"];
+  const first = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0]?.trim();
+  return first || req.ip || "desconhecido";
+}
+
+const searchAuth = (req: Request, res: Response, next: NextFunction) => {
+  const ip = clientIp(req);
+  const now = Date.now();
+  const hits = (ipHits.get(ip) ?? []).filter((t) => now - t < IP_WINDOW_MS);
+  if (hits.length >= IP_LIMIT) {
+    const retryAfter = Math.ceil((hits[0] + IP_WINDOW_MS - now) / 1000);
+    res.setHeader("Retry-After", String(retryAfter));
+    return res.status(429).json({ error: `Muitas pesquisas seguidas. Tente de novo em ${retryAfter}s.` });
+  }
+  hits.push(now);
+  ipHits.set(ip, hits);
+  if (ipHits.size > 5000) ipHits.clear();
+  next();
+};
 
 lolRouter.get(
   "/search/:riotId",
@@ -182,6 +204,8 @@ lolRouter.post(
       return res.status(400).json({ error: `Campo 'depth' deve ser um numero de 1 a ${MAX_SCAN_DEPTH}.` });
     }
     try {
+      // Na nuvem a analise anda em etapas (ver scanStep); local, em segundo plano.
+      if (isCloudDeployment()) return res.json(await scanStep(puuid, platform, n));
       res.status(202).json(startScan(puuid, platform, n));
     } catch (err) {
       handleRiotError(err, res);

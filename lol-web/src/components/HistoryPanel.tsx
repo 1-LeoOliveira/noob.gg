@@ -5,6 +5,8 @@ import type { SharedTarget } from "./SharedMatchesModal";
 const SCAN_STEP = 100;
 const MAX_DEPTH = 1000;
 
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 // Painel "Historico analisado": quantas partidas do jogador estao salvas (e
 // portanto entram na comparacao "ja jogou com"), botao para baixar mais
 // partidas antigas em segundo plano e os jogadores que mais apareceram.
@@ -27,12 +29,15 @@ export function HistoryPanel({
   const [error, setError] = useState<string | null>(null);
   const finishedRef = useRef(onScanFinished);
   finishedRef.current = onScanFinished;
+  // Identifica a analise em etapas em curso; trocar de jogador a cancela.
+  const stepRun = useRef(0);
 
   const running = scan?.phase === "listing" || scan?.phase === "downloading";
 
   // Retoma o acompanhamento se ja havia uma analise rodando para esse jogador.
   useEffect(() => {
     let alive = true;
+    stepRun.current++;
     setScan(null);
     setError(null);
     getScan(puuid).then((s) => {
@@ -44,7 +49,7 @@ export function HistoryPanel({
   }, [puuid]);
 
   useEffect(() => {
-    if (!running) return;
+    if (!running || scan?.mode === "steps") return;
     const timer = setInterval(async () => {
       const s = await getScan(puuid).catch(() => null);
       if (!s) return;
@@ -55,14 +60,34 @@ export function HistoryPanel({
       }
     }, 2000);
     return () => clearInterval(timer);
-  }, [running, puuid]);
+  }, [running, puuid, scan?.mode]);
 
   async function analyze() {
     setError(null);
     const depth = Math.min((enc?.storedMatches ?? 0) + SCAN_STEP, MAX_DEPTH);
+    const run = ++stepRun.current;
     try {
-      setScan(await startScan(puuid, platform, depth));
+      let s = await startScan(puuid, platform, depth);
+      if (s.mode !== "steps") {
+        setScan(s);
+        return;
+      }
+      // Modo em etapas: cada chamada baixa um pedaco e diz quanto falta.
+      const total = s.missing;
+      for (;;) {
+        if (stepRun.current !== run) return;
+        const remaining = s.remaining ?? 0;
+        setScan({ ...s, missing: total, downloaded: Math.max(total - remaining, 0) });
+        if (s.phase !== "downloading" || remaining === 0) break;
+        await wait(Math.min(s.retryInMs ?? 0, 60_000));
+        if (stepRun.current !== run) return;
+        s = await startScan(puuid, platform, depth);
+      }
+      if (s.phase === "error") setError(s.error);
+      finishedRef.current();
     } catch (err) {
+      if (stepRun.current !== run) return;
+      setScan(null);
       setError(err instanceof Error ? err.message : String(err));
     }
   }
@@ -92,7 +117,10 @@ export function HistoryPanel({
           <span className={`progress ${progress === null ? "progress--busy" : ""}`}>
             <span style={{ width: progress === null ? undefined : `${progress}%` }} />
           </span>
-          <p className="muted small">Leva cerca de 2 minutos a cada 100 partidas com a chave de desenvolvimento.</p>
+          <p className="muted small">
+            Leva cerca de 2 minutos a cada 100 partidas com a chave de desenvolvimento.
+            {scan?.mode === "steps" && " Mantenha esta página aberta até terminar."}
+          </p>
         </div>
       ) : (
         <button className="btn btn--ghost history-btn" onClick={analyze} disabled={!enc || stored >= MAX_DEPTH}>

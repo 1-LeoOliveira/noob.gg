@@ -1,5 +1,5 @@
 import { prisma } from "../db";
-import { getRiotClient, RiotClient } from "../riot/riotClient";
+import { getRiotClient, RiotClient, RiotRateLimitError } from "../riot/riotClient";
 import { log } from "../utils/logger";
 import { storeMissingMatches } from "./lolService";
 
@@ -24,6 +24,10 @@ export interface ScanStatus {
   error: string | null;
   startedAt: string;
   finishedAt: string | null;
+  // So no modo em etapas (nuvem): quem chamou deve pedir a proxima etapa.
+  mode?: "background" | "steps";
+  remaining?: number; // partidas ainda faltando depois desta etapa
+  retryInMs?: number; // quanto esperar antes da proxima etapa
 }
 
 const jobs = new Map<string, ScanStatus>();
@@ -109,4 +113,88 @@ export async function runScan(status: ScanStatus, client: RiotClient, sleep: Sle
   } finally {
     status.finishedAt = new Date().toISOString();
   }
+}
+
+// ------------------------------------------------------- Modo em etapas
+// Na Vercel nao ha processo de fundo: a funcao termina quando responde e cada
+// chamada tem no maximo 30s. Ali a analise anda em etapas curtas e sem estado
+// no servidor: cada chamada lista o trecho pedido do historico, ve o que falta
+// no banco, baixa o quanto couber no tempo e diz quanto ainda falta. O site
+// chama de novo ate acabar.
+
+const STEP_CHUNK = 4;
+const STEP_BUDGET_MS = 15_000;
+
+export async function scanStep(
+  puuid: string,
+  platform: string,
+  depth: number,
+  deps: { client?: RiotClient; budgetMs?: number; now?: () => number } = {}
+): Promise<ScanStatus> {
+  const client = deps.client ?? getRiotClient();
+  const now = deps.now ?? Date.now;
+  const budget = deps.budgetMs ?? STEP_BUDGET_MS;
+  const began = now();
+  const status: ScanStatus = {
+    puuid,
+    platform,
+    depth: Math.min(Math.max(depth, 1), MAX_SCAN_DEPTH),
+    phase: "downloading",
+    listed: 0,
+    missing: 0,
+    downloaded: 0,
+    error: null,
+    startedAt: new Date(began).toISOString(),
+    finishedAt: null,
+    mode: "steps",
+    remaining: 0,
+    retryInMs: 0,
+  };
+
+  try {
+    const ids: string[] = [];
+    for (let start = 0; start < status.depth; start += IDS_PAGE) {
+      const count = Math.min(IDS_PAGE, status.depth - start);
+      const page = await client.getMatchIds(platform, puuid, { start, count });
+      ids.push(...page);
+      if (page.length < count) break;
+    }
+    status.listed = ids.length;
+
+    const existing = await prisma.lolMatch.findMany({ where: { id: { in: ids } }, select: { id: true } });
+    const known = new Set(existing.map((m) => m.id));
+    const missing = ids.filter((id) => !known.has(id));
+    status.missing = missing.length;
+
+    let i = 0;
+    while (i < missing.length && now() - began < budget) {
+      const { free, waitMs } = client.limiterCapacity();
+      if (free < 1) {
+        status.retryInMs = Math.max(waitMs, 500);
+        break;
+      }
+      const chunk = missing.slice(i, i + Math.min(STEP_CHUNK, free));
+      await storeMissingMatches(client, platform, chunk);
+      i += chunk.length;
+      status.downloaded = i;
+    }
+    status.remaining = missing.length - i;
+  } catch (err) {
+    // Limite da chave estourado: nao e erro do usuario, so falta esperar.
+    if (err instanceof RiotRateLimitError) {
+      status.remaining = Math.max(status.missing - status.downloaded, 1);
+      status.retryInMs = 10_000;
+      return status;
+    }
+    status.phase = "error";
+    status.error = err instanceof Error ? err.message : String(err);
+    log.error("Falha numa etapa da analise de historico do LoL", { puuid, error: status.error });
+    return status;
+  }
+
+  if (status.remaining === 0) {
+    status.phase = "done";
+    status.finishedAt = new Date(now()).toISOString();
+  }
+  return status;
 }

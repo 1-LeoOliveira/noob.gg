@@ -182,6 +182,10 @@ export interface ScanStatus {
   missing: number;
   downloaded: number;
   error: string | null;
+  // No site publicado (Vercel) a analise anda em etapas que o navegador pede.
+  mode?: "background" | "steps";
+  remaining?: number;
+  retryInMs?: number;
 }
 
 async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {

@@ -69,6 +69,17 @@ function fakeClock() {
 }
 
 describe("RateLimiter", () => {
+  it("reports free capacity and the wait when full", async () => {
+    const clock = { t: 0, now: () => clock.t, sleep: async (ms: number) => void (clock.t += ms) };
+    const limiter = new RateLimiter([{ limit: 2, windowMs: 1000 }], clock.now, clock.sleep);
+    expect(limiter.capacity()).toEqual({ free: 2, waitMs: 0 });
+    await limiter.acquire();
+    clock.t = 100;
+    await limiter.acquire();
+    clock.t = 300;
+    expect(limiter.capacity()).toEqual({ free: 0, waitMs: 700 });
+  });
+
   it("waits once a window is full", async () => {
     const clock = fakeClock();
     const limiter = new RateLimiter([{ limit: 2, windowMs: 1000 }], clock.now, clock.sleep);
@@ -166,6 +177,18 @@ describe("RiotClient", () => {
     const tooMany = { status: 429, data: {}, headers: { "retry-after": "1" } };
     const { client } = clientWith([tooMany, tooMany, tooMany, tooMany]);
     await expect(client.getMatchIds("br1", "p1")).rejects.toBeInstanceOf(RiotRateLimitError);
+  });
+
+  it("gives up instead of sleeping past maxRetryWaitMs (Vercel time limit)", async () => {
+    const sleeps: number[] = [];
+    const client = new RiotClient({
+      apiKey: "RGAPI-test",
+      httpGet: async () => ({ status: 429, data: {}, headers: { "retry-after": "100" } }),
+      sleep: async (ms) => void sleeps.push(ms),
+      maxRetryWaitMs: 8000,
+    });
+    await expect(client.getMatchIds("br1", "p1")).rejects.toBeInstanceOf(RiotRateLimitError);
+    expect(sleeps.filter((ms) => ms >= 100_000)).toEqual([]);
   });
 
   it("rejects unknown platforms", async () => {
