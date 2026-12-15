@@ -16,6 +16,7 @@ import { isCloudDeployment } from "../utils/runtime";
 import { getEncounters, isValidPuuid } from "../services/lolEncounters";
 import { getPlayerStats } from "../services/lolStats";
 import { getScan, MAX_SCAN_DEPTH, scanStep, startScan } from "../services/lolScan";
+import { getLadder, InvalidQueueError } from "../services/lolLadder";
 import {
   isValidPlatform,
   RiotAuthError,
@@ -38,7 +39,7 @@ function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => P
 }
 
 function handleRiotError(err: unknown, res: Response) {
-  if (err instanceof InvalidRiotIdError || err instanceof InvalidPlatformError) {
+  if (err instanceof InvalidRiotIdError || err instanceof InvalidPlatformError || err instanceof InvalidQueueError) {
     return res.status(400).json({ error: err.message });
   }
   if (err instanceof RiotNotFoundError) {
@@ -180,6 +181,22 @@ lolRouter.get(
     }
     try {
       res.json(await getLiveGame(puuid, String(req.query.platform ?? "br1")));
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);
+
+// GET /api/lol/ladder/br1?queue=RANKED_SOLO_5x5
+// Ranking dos Desafiantes do servidor (ate 300 jogadores). Os nomes chegam aos
+// poucos: enquanto pendingNames > 0, o site pede de novo depois de retryInMs.
+lolRouter.get(
+  "/ladder/:platform",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    const queue = typeof req.query.queue === "string" ? req.query.queue : "RANKED_SOLO_5x5";
+    try {
+      res.json(await getLadder(req.params.platform, queue));
     } catch (err) {
       handleRiotError(err, res);
     }

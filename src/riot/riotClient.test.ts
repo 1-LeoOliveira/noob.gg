@@ -80,6 +80,26 @@ describe("RateLimiter", () => {
     expect(limiter.capacity()).toEqual({ free: 0, waitMs: 700 });
   });
 
+  it("reports only a share of each window when asked", async () => {
+    const clock = { t: 0, now: () => clock.t, sleep: async (ms: number) => void (clock.t += ms) };
+    const limiter = new RateLimiter(
+      [
+        { limit: 20, windowMs: 1000 },
+        { limit: 100, windowMs: 120_000 },
+      ],
+      clock.now,
+      clock.sleep
+    );
+    expect(limiter.capacity(0.5)).toEqual({ free: 10, waitMs: 0 });
+    for (let i = 0; i < 48; i++) {
+      clock.t += 1000;
+      await limiter.acquire();
+    }
+    // 48 das 50 da metade da janela longa ja foram usadas.
+    expect(limiter.capacity(0.5).free).toBe(2);
+    expect(limiter.capacity().free).toBe(19);
+  });
+
   it("waits once a window is full", async () => {
     const clock = fakeClock();
     const limiter = new RateLimiter([{ limit: 2, windowMs: 1000 }], clock.now, clock.sleep);
@@ -189,6 +209,24 @@ describe("RiotClient", () => {
     });
     await expect(client.getMatchIds("br1", "p1")).rejects.toBeInstanceOf(RiotRateLimitError);
     expect(sleeps.filter((ms) => ms >= 100_000)).toEqual([]);
+  });
+
+  it("gives up at once on 429 when asked not to retry (ranking names)", async () => {
+    const { client, clock, calls } = clientWith([
+      { status: 429, data: {}, headers: { "retry-after": "54" } },
+      ok({ puuid: "p1", gameName: "a", tagLine: "b" }),
+    ]);
+    await expect(client.getAccountByPuuid("br1", "p1", { noRetry: true })).rejects.toBeInstanceOf(RiotRateLimitError);
+    expect(calls.length).toBe(1);
+    expect(clock.sleeps).toEqual([]);
+  });
+
+  it("reads the Challenger league and an account by puuid from the right hosts", async () => {
+    const { client, calls } = clientWith([ok({ entries: [] }), ok({ puuid: "p1", gameName: "a", tagLine: "b" })]);
+    await client.getChallengerLeague("kr", "RANKED_SOLO_5x5");
+    await client.getAccountByPuuid("euw1", "p1");
+    expect(calls[0].url).toBe("https://kr.api.riotgames.com/lol/league/v4/challengerleagues/by-queue/RANKED_SOLO_5x5");
+    expect(calls[1].url).toBe("https://europe.api.riotgames.com/riot/account/v1/accounts/by-puuid/p1");
   });
 
   it("rejects unknown platforms", async () => {

@@ -297,3 +297,43 @@ export async function fetchStats(puuid: string, platform: string, queue: number 
   if (!res.ok) throw new ApiError(body.error ?? `Erro ${res.status}`, res.status);
   return body as PlayerStats;
 }
+
+// ------------------------------------------------------------- Ranking
+
+export type LadderQueue = "RANKED_SOLO_5x5" | "RANKED_FLEX_SR";
+
+export interface LadderEntry {
+  rank: number;
+  puuid: string;
+  gameName: string | null;
+  tagLine: string | null;
+  riotId: string | null;
+  leaguePoints: number;
+  wins: number;
+  losses: number;
+  winRate: number; // 0 a 1
+  hotStreak: boolean;
+}
+
+export interface LadderResult {
+  platform: string;
+  queue: LadderQueue;
+  fetchedAt: string;
+  entries: LadderEntry[];
+  // Jogadores ainda sem nome: pedir de novo depois de retryInMs.
+  pendingNames: number;
+  retryInMs: number;
+}
+
+export async function fetchLadder(platform: string, queue: LadderQueue, signal?: AbortSignal) {
+  let res: Response;
+  try {
+    res = await fetch(`/api/lol/ladder/${encodeURIComponent(platform)}?queue=${queue}`, { signal });
+  } catch (err) {
+    if ((err as Error).name === "AbortError") throw err;
+    throw new ApiError("Não foi possível falar com a API.", 0);
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(body?.error ?? `Erro ${res.status}`, res.status);
+  return body as LadderResult;
+}

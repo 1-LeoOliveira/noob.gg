@@ -14,6 +14,7 @@ import { HistoryPanel } from "./components/HistoryPanel";
 import { LiveGamePanel } from "./components/LiveGamePanel";
 import { MatrixLoader, SearchStatus } from "./components/Loader";
 import { Toast, ToastData } from "./components/Toast";
+import { RankingPage, RankingQueue } from "./components/RankingPage";
 import { showSystemNotification, useLiveWatch } from "./useLiveWatch";
 import { MasteryPanel } from "./components/MasteryPanel";
 import { MatchRow } from "./components/MatchRow";
@@ -65,6 +66,25 @@ function writeUrl(q: Query | null) {
   window.history.pushState(null, "", url);
 }
 
+// ?pagina=ranking&servidor=br1&fila=flex - ranking dos Desafiantes.
+interface RankingView {
+  platform: string;
+  queue: RankingQueue;
+}
+
+function readRanking(): RankingView | null {
+  const sp = new URLSearchParams(window.location.search);
+  if (sp.get("pagina") !== "ranking") return null;
+  return { platform: sp.get("servidor") ?? "br1", queue: sp.get("fila") === "flex" ? "flex" : "solo" };
+}
+
+function writeRankingUrl(r: RankingView, replace = false) {
+  const sp = new URLSearchParams({ pagina: "ranking", servidor: r.platform });
+  if (r.queue === "flex") sp.set("fila", "flex");
+  if (replace) window.history.replaceState(null, "", `?${sp}`);
+  else window.history.pushState(null, "", `?${sp}`);
+}
+
 // ------------------------------------------------- Pesquisas recentes
 
 const RECENT_KEY = "lol-web:recentes";
@@ -100,6 +120,7 @@ function samePlayer(a: SearchTarget | null, b: SearchTarget | null) {
 export function App() {
   const dd = useDDragon();
   const [query, setQuery] = useState<Query | null>(readUrl);
+  const [ranking, setRanking] = useState<RankingView | null>(readRanking);
   const [data, setData] = useState<SearchResult | null>(null);
   // Qual pesquisa (como foi digitada) trouxe `data`. Sem isso, um nome
   // digitado diferente do oficial deixava o esqueleto na tela para sempre.
@@ -119,11 +140,42 @@ export function App() {
   const go = useCallback((q: Query | null) => {
     writeUrl(q);
     setQuery(q);
+    setRanking(null);
     window.scrollTo({ top: 0 });
   }, []);
 
+  // Abre o ranking (ou troca servidor/fila dentro dele, sem empilhar historico).
+  const openRanking = useCallback((r: RankingView, replace = false) => {
+    writeRankingUrl(r, replace);
+    setRanking(r);
+    setQuery(null);
+    if (!replace) window.scrollTo({ top: 0 });
+  }, []);
+
+  const rankingLink = (label: string, className: string) => (
+    <a
+      className={className}
+      href="?pagina=ranking"
+      aria-current={ranking ? "page" : undefined}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        openRanking({ platform: query?.platform ?? ranking?.platform ?? "br1", queue: ranking?.queue ?? "solo" });
+      }}
+    >
+      {label}
+    </a>
+  );
+
   useEffect(() => {
-    const onPop = () => setQuery(readUrl());
+    if (!query && !ranking) document.title = "noob.gg · Histórico de partidas de LoL";
+  }, [query, ranking]);
+
+  useEffect(() => {
+    const onPop = () => {
+      setQuery(readUrl());
+      setRanking(readRanking());
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -132,7 +184,6 @@ export function App() {
     if (!query) {
       setData(null);
       setError(null);
-      document.title = "noob.gg · Histórico de partidas de LoL";
       return;
     }
     const ctrl = new AbortController();
@@ -259,6 +310,35 @@ export function App() {
     data && query && (dataFor === playerKey(query) || samePlayer(data.player, query)) ? data : null;
   const splash = useHomeSplash();
 
+  const topbar = (
+    <header className="topbar">
+      <div className="topbar-inner">
+        <button className="brand" onClick={() => go(null)} aria-label="noob.gg, voltar ao início">
+          <BrandLogo height={56} />
+        </button>
+        {rankingLink("Ranking", "topbar-link")}
+        <SearchForm initial={query ?? undefined} busy={loading} onSearch={(t) => go({ ...t })} />
+      </div>
+      <span className={`top-progress ${loading ? "is-active" : ""}`} aria-hidden="true" />
+    </header>
+  );
+
+  if (ranking) {
+    return (
+      <div className="page">
+        {topbar}
+        <main className="wrap" id="conteudo">
+          <RankingPage
+            platform={ranking.platform}
+            queue={ranking.queue}
+            onChange={(platform, queue) => openRanking({ platform, queue }, true)}
+            onPlayer={(riotId, platform) => go({ riotId, platform })}
+          />
+        </main>
+      </div>
+    );
+  }
+
   if (!query) {
     return (
       <div className="page page--home">
@@ -280,8 +360,11 @@ export function App() {
           <div className="home-search reveal" style={stagger(4)}>
             <SearchForm large autoFocus onSearch={(t) => go({ ...t })} />
           </div>
+          <p className="home-links reveal" style={stagger(5)}>
+            {rankingLink("Ver o ranking dos Desafiantes", "home-link")}
+          </p>
           {recent.length > 0 && (
-            <div className="recent reveal" style={stagger(5)}>
+            <div className="recent reveal" style={stagger(6)}>
               <p className="panel-label">Pesquisas recentes</p>
               <ul className="recent-list">
                 {recent.map((r) => (
@@ -302,15 +385,7 @@ export function App() {
 
   return (
     <div className="page">
-      <header className="topbar">
-        <div className="topbar-inner">
-          <button className="brand" onClick={() => go(null)} aria-label="noob.gg, voltar ao início">
-            <BrandLogo height={56} />
-          </button>
-          <SearchForm initial={query} busy={loading} onSearch={(t) => go({ ...t })} />
-        </div>
-        <span className={`top-progress ${loading ? "is-active" : ""}`} aria-hidden="true" />
-      </header>
+      {topbar}
 
       <main className="wrap" id="conteudo">
         {error && !loading ? (

@@ -130,3 +130,23 @@ model LolParticipant {
   @@unique([matchId, puuid])
   @@index([puuid])
 }
+
+// Ranking dos Desafiantes de um servidor e fila, guardado por alguns minutos
+// (a Riot manda a liga inteira numa chamada so).
+model LolLadder {
+  id        String   @id // ex.: "br1:RANKED_SOLO_5x5"
+  platform  String
+  queue     String
+  // [{ puuid, leaguePoints, wins, losses, hotStreak }], ja em ordem de PDL.
+  entries   Json
+  fetchedAt DateTime
+}
+
+// Riot ID de cada jogador ja resolvido. A liga da Riot so traz o puuid, e o
+// nome custa uma chamada por jogador, entao fica salvo.
+model LolRiotName {
+  puuid     String   @id
+  gameName  String
+  tagLine   String
+  updatedAt DateTime @updatedAt
+}

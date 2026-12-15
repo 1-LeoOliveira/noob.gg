@@ -176,16 +176,18 @@ export class RateLimiter {
   }
 
   // Quantas requisicoes cabem agora sem esperar e, se nenhuma couber, quanto
-  // falta para abrir vaga. Nao reserva nada.
-  capacity(): { free: number; waitMs: number } {
+  // falta para abrir vaga. Nao reserva nada. Com share < 1, conta so aquela
+  // fatia de cada janela (tarefa de fundo que deixa o resto para as pesquisas).
+  capacity(share = 1): { free: number; waitMs: number } {
     const now = this.now();
     let free = Infinity;
     let waitMs = 0;
     for (const w of this.windows) {
+      const limit = Math.max(1, Math.floor(w.limit * share));
       const inWindow = this.timestamps.filter((t) => now - t < w.windowMs);
-      free = Math.min(free, w.limit - inWindow.length);
-      if (inWindow.length >= w.limit) {
-        const oldest = inWindow[inWindow.length - w.limit];
+      free = Math.min(free, limit - inWindow.length);
+      if (inWindow.length >= limit) {
+        const oldest = inWindow[inWindow.length - limit];
         waitMs = Math.max(waitMs, oldest + w.windowMs - now);
       }
     }
@@ -244,6 +246,23 @@ export interface RiotLeagueEntryDto {
   leaguePoints: number;
   wins: number;
   losses: number;
+}
+
+// League-V4: a liga de Desafiante (ou Grao-Mestre, Mestre) de uma fila. A
+// Riot so manda o puuid de cada jogador, sem o Riot ID.
+export interface RiotLeagueItemDto {
+  puuid: string;
+  leaguePoints: number;
+  wins: number;
+  losses: number;
+  hotStreak?: boolean;
+  inactive?: boolean;
+}
+
+export interface RiotLeagueListDto {
+  tier: string; // "CHALLENGER"
+  queue: string;
+  entries: RiotLeagueItemDto[];
 }
 
 export interface RiotMatchParticipantDto {
@@ -345,8 +364,8 @@ export class RiotClient {
 
   // Intervalo medio entre requisicoes para um trabalho de fundo usar so uma
   // fracao (share) do limite da chave, deixando folga para as pesquisas.
-  limiterCapacity() {
-    return this.limiter.capacity();
+  limiterCapacity(share = 1) {
+    return this.limiter.capacity(share);
   }
 
   backgroundIntervalMs(share = 0.7): number {
@@ -361,7 +380,9 @@ export class RiotClient {
     return routing;
   }
 
-  private async request<T>(host: string, path: string, notFoundLabel: string): Promise<T> {
+  // noRetry: num 429 desiste na hora (RiotRateLimitError) em vez de esperar o
+  // Retry-After. Para tarefas de fundo que podem tentar de novo depois.
+  private async request<T>(host: string, path: string, notFoundLabel: string, noRetry = false): Promise<T> {
     const url = `https://${host}.api.riotgames.com${path}`;
 
     for (let attempt = 0; ; attempt++) {
@@ -372,6 +393,7 @@ export class RiotClient {
       if (res.status === 404) throw new RiotNotFoundError(notFoundLabel);
       if (res.status === 401 || res.status === 403) throw new RiotAuthError(res.status);
 
+      if (res.status === 429 && noRetry) throw new RiotRateLimitError();
       const retriable = res.status === 429 || res.status >= 500;
       if (!retriable || attempt >= this.maxRetries) {
         if (res.status === 429) throw new RiotRateLimitError();
@@ -402,6 +424,25 @@ export class RiotClient {
       host,
       `/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}`,
       `Jogador "${gameName}#${tagLine}"`
+    );
+  }
+
+  getAccountByPuuid(platform: string, puuid: string, opts: { noRetry?: boolean } = {}) {
+    const host = this.routing(platform).account;
+    return this.request<RiotAccountDto>(
+      host,
+      `/riot/account/v1/accounts/by-puuid/${encodeURIComponent(puuid)}`,
+      "Conta do jogador",
+      opts.noRetry
+    );
+  }
+
+  getChallengerLeague(platform: string, queue: string) {
+    this.routing(platform);
+    return this.request<RiotLeagueListDto>(
+      platform,
+      `/lol/league/v4/challengerleagues/by-queue/${encodeURIComponent(queue)}`,
+      "Liga de Desafiante"
     );
   }
 
