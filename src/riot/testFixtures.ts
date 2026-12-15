@@ -38,9 +38,10 @@ export function fakeParticipant(
     largestMultiKill: 2,
     gameEndedInEarlySurrender: false,
     perks: {
+      statPerks: { offense: 5008, flex: 5008, defense: 5011 },
       styles: [
-        { style: 8100, selections: [{ perk: 8112 }] },
-        { style: 8200, selections: [{ perk: 8226 }] },
+        { style: 8100, selections: [{ perk: 8112 }, { perk: 8139 }, { perk: 8138 }, { perk: 8135 }] },
+        { style: 8200, selections: [{ perk: 8226 }, { perk: 8210 }] },
       ],
     },
     ...overrides,

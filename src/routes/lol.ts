@@ -17,6 +17,7 @@ import { getEncounters, isValidPuuid } from "../services/lolEncounters";
 import { getPlayerStats } from "../services/lolStats";
 import { getScan, MAX_SCAN_DEPTH, scanStep, startScan } from "../services/lolScan";
 import { getLadder, InvalidQueueError } from "../services/lolLadder";
+import { getBuildsOverview, getChampionBuilds } from "../services/lolBuilds";
 import {
   isValidPlatform,
   RiotAuthError,
@@ -197,6 +198,42 @@ lolRouter.get(
     const queue = typeof req.query.queue === "string" ? req.query.queue : "RANKED_SOLO_5x5";
     try {
       res.json(await getLadder(req.params.platform, queue));
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);
+
+// GET /api/lol/builds?platform=all
+// Campeoes com partidas dos Desafiantes no patch atual (br1, kr, euw1, na1).
+lolRouter.get(
+  "/builds",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    const platform = typeof req.query.platform === "string" ? req.query.platform : "all";
+    try {
+      res.json(await getBuildsOverview(platform));
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);
+
+// GET /api/lol/builds/103?platform=kr&position=MIDDLE
+// Build dos Desafiantes com um campeao: itens, botas, runas, feiticos e as
+// ultimas partidas.
+lolRouter.get(
+  "/builds/:championId",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    const championId = Number(req.params.championId);
+    if (!Number.isInteger(championId) || championId <= 0) {
+      return res.status(400).json({ error: "Campeao invalido." });
+    }
+    const platform = typeof req.query.platform === "string" ? req.query.platform : "all";
+    const position = typeof req.query.position === "string" ? req.query.position : undefined;
+    try {
+      res.json(await getChampionBuilds(championId, platform, position));
     } catch (err) {
       handleRiotError(err, res);
     }

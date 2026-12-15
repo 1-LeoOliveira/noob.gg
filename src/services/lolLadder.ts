@@ -112,6 +112,17 @@ async function loadLadder(client: RiotClient, platform: string, queue: LadderQue
   }
 }
 
+// So os puuids do ranking (para a coleta de builds), sem buscar nomes.
+export async function ladderPuuids(
+  client: RiotClient,
+  platform: string,
+  queue: LadderQueue = "RANKED_SOLO_5x5",
+  now = Date.now()
+): Promise<string[]> {
+  const { entries } = await loadLadder(client, platform, queue, now);
+  return entries.map((e) => e.puuid);
+}
+
 type NameRow = { gameName: string; tagLine: string; updatedAt: Date };
 
 // Nomes que ja apareceram em partidas salvas saem de graca do banco.

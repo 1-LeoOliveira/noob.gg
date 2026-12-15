@@ -296,6 +296,7 @@ export interface RiotMatchParticipantDto {
   largestMultiKill: number;
   gameEndedInEarlySurrender?: boolean;
   perks?: {
+    statPerks?: { offense: number; flex: number; defense: number };
     styles?: { style: number; selections?: { perk: number }[] }[];
   };
 }

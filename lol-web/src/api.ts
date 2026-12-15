@@ -337,3 +337,83 @@ export async function fetchLadder(platform: string, queue: LadderQueue, signal?:
   if (!res.ok) throw new ApiError(body?.error ?? `Erro ${res.status}`, res.status);
   return body as LadderResult;
 }
+
+// -------------------------------------------------------------- Builds
+
+export interface BuildsOverview {
+  platforms: string[];
+  patch: string | null;
+  games: number;
+  champions: { championId: number; games: number; wins: number }[];
+}
+
+export interface BuildTally<K> {
+  key: K;
+  games: number;
+  wins: number;
+}
+
+export interface RunePage {
+  primaryStyleId: number | null;
+  secondaryStyleId: number | null;
+  runes: number[];
+  shards: number[];
+}
+
+export interface BuildGameRow {
+  matchId: string;
+  platform: string;
+  gameStartAt: string;
+  durationSeconds: number;
+  riotId: string | null;
+  ladderRank: number | null;
+  leaguePoints: number | null;
+  win: boolean;
+  kills: number;
+  deaths: number;
+  assists: number;
+  cs: number;
+  items: number[];
+  summonerSpells: number[];
+  keystoneId: number | null;
+  secondaryStyleId: number | null;
+}
+
+export interface ChampionBuilds {
+  championId: number;
+  platforms: string[];
+  patches: string[];
+  position: string | null;
+  positions: { position: string; games: number }[];
+  games: number;
+  wins: number;
+  coreBuilds: BuildTally<number[]>[];
+  items: BuildTally<number>[];
+  boots: BuildTally<number>[];
+  runePages: BuildTally<RunePage>[];
+  spells: BuildTally<number[]>[];
+  recent: BuildGameRow[];
+}
+
+async function getApi<T>(url: string, signal?: AbortSignal): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { signal });
+  } catch (err) {
+    if ((err as Error).name === "AbortError") throw err;
+    throw new ApiError("Não foi possível falar com a API.", 0);
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(body?.error ?? `Erro ${res.status}`, res.status);
+  return body as T;
+}
+
+export function fetchBuildsOverview(platform: string, signal?: AbortSignal) {
+  return getApi<BuildsOverview>(`/api/lol/builds?platform=${encodeURIComponent(platform)}`, signal);
+}
+
+export function fetchChampionBuilds(championId: number, platform: string, position?: string, signal?: AbortSignal) {
+  const sp = new URLSearchParams({ platform });
+  if (position) sp.set("position", position);
+  return getApi<ChampionBuilds>(`/api/lol/builds/${championId}?${sp}`, signal);
+}

@@ -94,6 +94,9 @@ model LolMatch {
   gameStartAt     DateTime
   durationSeconds Int
   isRemake        Boolean          @default(false)
+  // Baixada pela coleta de builds (partidas dos Desafiantes). Essas sao
+  // apagadas quando ficam antigas; as das pesquisas ficam.
+  collected       Boolean          @default(false)
   fetchedAt       DateTime         @default(now())
   participants    LolParticipant[]
 
@@ -125,6 +128,10 @@ model LolParticipant {
   keystoneId        Int?
   primaryStyleId    Int?
   secondaryStyleId  Int?
+  // Runas completas (4 do caminho principal + 2 do secundario) e fragmentos.
+  // Vazias nas partidas salvas antes de existirem estas colunas.
+  runes             Int[]    @default([])
+  shards            Int[]    @default([])
   largestMultiKill  Int      @default(0)
 
   @@unique([matchId, puuid])
@@ -149,4 +156,12 @@ model LolRiotName {
   gameName  String
   tagLine   String
   updatedAt DateTime @updatedAt
+}
+
+// Coleta de builds: quando as partidas de cada Desafiante foram conferidas
+// pela ultima vez (a proxima coleta pede so as partidas depois disso).
+model LolCollectCursor {
+  puuid     String   @id
+  platform  String
+  checkedAt DateTime
 }

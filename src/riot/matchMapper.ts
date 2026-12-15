@@ -25,6 +25,10 @@ export interface MappedParticipant {
   keystoneId: number | null;
   primaryStyleId: number | null;
   secondaryStyleId: number | null;
+  // Pagina de runas completa: 4 do caminho principal + 2 do secundario.
+  runes: number[];
+  // Fragmentos: ataque, flexivel, defesa.
+  shards: number[];
   largestMultiKill: number;
 }
 
@@ -89,6 +93,10 @@ function mapParticipant(p: RiotMatchParticipantDto): MappedParticipant {
     keystoneId: primary?.selections?.[0]?.perk ?? null,
     primaryStyleId: primary?.style ?? null,
     secondaryStyleId: secondary?.style ?? null,
+    runes: [...(primary?.selections ?? []), ...(secondary?.selections ?? [])].map((s) => s.perk),
+    shards: p.perks?.statPerks
+      ? [p.perks.statPerks.offense, p.perks.statPerks.flex, p.perks.statPerks.defense]
+      : [],
     largestMultiKill: p.largestMultiKill ?? 0,
   };
 }

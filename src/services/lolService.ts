@@ -184,7 +184,12 @@ function buildMatchList(rows: ParticipantWithMatch[]) {
 
 // Baixa da Riot so as partidas da lista que ainda nao estao no banco. O banco
 // funciona como cache: uma partida ja salva nunca e pedida de novo.
-export async function storeMissingMatches(client: RiotClient, platform: string, ids: string[]) {
+export async function storeMissingMatches(
+  client: RiotClient,
+  platform: string,
+  ids: string[],
+  opts: { collected?: boolean } = {}
+) {
   if (ids.length === 0) return 0;
   const existing = await prisma.lolMatch.findMany({
     where: { id: { in: ids } },
@@ -217,7 +222,10 @@ export async function storeMissingMatches(client: RiotClient, platform: string, 
   // acompanhada que tenha salvo a mesma partida no meio do caminho.
   const [created] = await prisma.$transaction([
     prisma.lolMatch.createMany({
-      data: matches.map(({ participants: _participants, ...match }) => match),
+      data: matches.map(({ participants: _participants, ...match }) => ({
+        ...match,
+        collected: opts.collected ?? false,
+      })),
       skipDuplicates: true,
     }),
     prisma.lolParticipant.createMany({

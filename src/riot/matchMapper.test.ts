@@ -31,6 +31,8 @@ describe("mapMatch", () => {
       keystoneId: 8112,
       primaryStyleId: 8100,
       secondaryStyleId: 8200,
+      runes: [8112, 8139, 8138, 8135, 8226, 8210],
+      shards: [5008, 5008, 5011],
     });
     expect(b.position).toBeNull();
     expect(b.win).toBe(false);
@@ -41,6 +43,11 @@ describe("mapMatch", () => {
       fakeMatch("BR1_2", [fakeParticipant("a")], { gameEndTimestamp: undefined, gameDuration: 1_500_000 })
     );
     expect(m.durationSeconds).toBe(1500);
+  });
+
+  it("leaves runes empty when the match has no rune data", () => {
+    const m = mapMatch(fakeMatch("BR1_4", [fakeParticipant("a", { perks: undefined })]));
+    expect(m.participants[0]).toMatchObject({ runes: [], shards: [], keystoneId: null });
   });
 
   it("flags remakes", () => {

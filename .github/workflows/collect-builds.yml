@@ -1,0 +1,46 @@
+# Coleta das partidas dos Desafiantes (BR, KR, EUW e NA) para a pagina de
+# builds do noob.gg. Roda a cada 3 horas por ate 40 minutos, usando 60% da
+# chave da Riot (o resto fica para o site, que usa a mesma chave).
+#
+# Precisa de dois segredos no repositorio (Settings > Secrets and variables >
+# Actions): DATABASE_URL e RIOT_API_KEY. A chave de desenvolvimento da Riot
+# expira a cada 24 horas; com ela vencida a coleta falha ate o segredo ser
+# atualizado. RIOT_RATE_LIMIT (variavel, opcional) informa os limites de uma
+# chave de producao, ex.: 500:10,30000:600.
+
+name: Coleta de builds
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Minutos de coleta"
+        default: "40"
+
+concurrency:
+  group: collect-builds
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Coletar partidas
+        run: npm run collect:builds -- --minutes "${MINUTES:-40}"
+        env:
+          MINUTES: ${{ inputs.minutes }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          RIOT_API_KEY: ${{ secrets.RIOT_API_KEY }}
+          RIOT_RATE_LIMIT: ${{ vars.RIOT_RATE_LIMIT }}

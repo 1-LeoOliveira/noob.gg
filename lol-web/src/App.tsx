@@ -15,6 +15,7 @@ import { LiveGamePanel } from "./components/LiveGamePanel";
 import { MatrixLoader, SearchStatus } from "./components/Loader";
 import { Toast, ToastData } from "./components/Toast";
 import { RankingPage, RankingQueue } from "./components/RankingPage";
+import { BuildsHome, ChampionBuildPage } from "./components/BuildsPage";
 import { showSystemNotification, useLiveWatch } from "./useLiveWatch";
 import { MasteryPanel } from "./components/MasteryPanel";
 import { MatchRow } from "./components/MatchRow";
@@ -85,6 +86,32 @@ function writeRankingUrl(r: RankingView, replace = false) {
   else window.history.pushState(null, "", `?${sp}`);
 }
 
+// ?pagina=builds&servidor=all&campeao=64&rota=JUNGLE - builds dos Desafiantes.
+interface BuildsView {
+  platform: string;
+  championId?: number;
+  position?: string;
+}
+
+function readBuilds(): BuildsView | null {
+  const sp = new URLSearchParams(window.location.search);
+  if (sp.get("pagina") !== "builds") return null;
+  const champ = Number(sp.get("campeao"));
+  return {
+    platform: sp.get("servidor") ?? "all",
+    championId: Number.isInteger(champ) && champ > 0 ? champ : undefined,
+    position: sp.get("rota") ?? undefined,
+  };
+}
+
+function writeBuildsUrl(v: BuildsView, replace = false) {
+  const sp = new URLSearchParams({ pagina: "builds", servidor: v.platform });
+  if (v.championId) sp.set("campeao", String(v.championId));
+  if (v.championId && v.position) sp.set("rota", v.position);
+  if (replace) window.history.replaceState(null, "", `?${sp}`);
+  else window.history.pushState(null, "", `?${sp}`);
+}
+
 // ------------------------------------------------- Pesquisas recentes
 
 const RECENT_KEY = "lol-web:recentes";
@@ -121,6 +148,7 @@ export function App() {
   const dd = useDDragon();
   const [query, setQuery] = useState<Query | null>(readUrl);
   const [ranking, setRanking] = useState<RankingView | null>(readRanking);
+  const [builds, setBuilds] = useState<BuildsView | null>(readBuilds);
   const [data, setData] = useState<SearchResult | null>(null);
   // Qual pesquisa (como foi digitada) trouxe `data`. Sem isso, um nome
   // digitado diferente do oficial deixava o esqueleto na tela para sempre.
@@ -141,6 +169,7 @@ export function App() {
     writeUrl(q);
     setQuery(q);
     setRanking(null);
+    setBuilds(null);
     window.scrollTo({ top: 0 });
   }, []);
 
@@ -148,9 +177,33 @@ export function App() {
   const openRanking = useCallback((r: RankingView, replace = false) => {
     writeRankingUrl(r, replace);
     setRanking(r);
+    setBuilds(null);
     setQuery(null);
     if (!replace) window.scrollTo({ top: 0 });
   }, []);
+
+  const openBuilds = useCallback((v: BuildsView, replace = false) => {
+    writeBuildsUrl(v, replace);
+    setBuilds(v);
+    setRanking(null);
+    setQuery(null);
+    if (!replace) window.scrollTo({ top: 0 });
+  }, []);
+
+  const buildsLink = (label: string, className: string) => (
+    <a
+      className={className}
+      href="?pagina=builds&servidor=all"
+      aria-current={builds ? "page" : undefined}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        openBuilds({ platform: builds?.platform ?? "all" });
+      }}
+    >
+      {label}
+    </a>
+  );
 
   const rankingLink = (label: string, className: string) => (
     <a
@@ -168,13 +221,14 @@ export function App() {
   );
 
   useEffect(() => {
-    if (!query && !ranking) document.title = "noob.gg · Histórico de partidas de LoL";
-  }, [query, ranking]);
+    if (!query && !ranking && !builds) document.title = "noob.gg · Histórico de partidas de LoL";
+  }, [query, ranking, builds]);
 
   useEffect(() => {
     const onPop = () => {
       setQuery(readUrl());
       setRanking(readRanking());
+      setBuilds(readBuilds());
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -316,12 +370,44 @@ export function App() {
         <button className="brand" onClick={() => go(null)} aria-label="noob.gg, voltar ao início">
           <BrandLogo height={56} />
         </button>
-        {rankingLink("Ranking", "topbar-link")}
+        <nav className="topbar-nav" aria-label="Páginas">
+          {rankingLink("Ranking", "topbar-link")}
+          {buildsLink("Builds", "topbar-link")}
+        </nav>
         <SearchForm initial={query ?? undefined} busy={loading} onSearch={(t) => go({ ...t })} />
       </div>
       <span className={`top-progress ${loading ? "is-active" : ""}`} aria-hidden="true" />
     </header>
   );
+
+  if (builds) {
+    return (
+      <div className="page">
+        {topbar}
+        <main className="wrap" id="conteudo">
+          {builds.championId ? (
+            <ChampionBuildPage
+              key={builds.championId}
+              dd={dd}
+              championId={builds.championId}
+              platform={builds.platform}
+              position={builds.position}
+              onChange={(platform, position) => openBuilds({ ...builds, platform, position }, true)}
+              onBack={() => openBuilds({ platform: builds.platform })}
+              onPlayer={(riotId, platform) => go({ riotId, platform })}
+            />
+          ) : (
+            <BuildsHome
+              dd={dd}
+              platform={builds.platform}
+              onPlatform={(platform) => openBuilds({ platform }, true)}
+              onChampion={(championId) => openBuilds({ platform: builds.platform, championId })}
+            />
+          )}
+        </main>
+      </div>
+    );
+  }
 
   if (ranking) {
     return (
@@ -361,7 +447,8 @@ export function App() {
             <SearchForm large autoFocus onSearch={(t) => go({ ...t })} />
           </div>
           <p className="home-links reveal" style={stagger(5)}>
-            {rankingLink("Ver o ranking dos Desafiantes", "home-link")}
+            {rankingLink("Ranking dos Desafiantes", "home-link")}
+            {buildsLink("Builds dos Desafiantes", "home-link")}
           </p>
           {recent.length > 0 && (
             <div className="recent reveal" style={stagger(6)}>
