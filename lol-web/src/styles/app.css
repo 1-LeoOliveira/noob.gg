@@ -508,31 +508,26 @@ button {
 
 /* ------------------------------------------------------------ Marca */
 
-.brand-mark {
-  flex-shrink: 0;
+.brand-logo {
   display: block;
+  flex-shrink: 0;
+  height: auto;
+  user-select: none;
+  -webkit-user-drag: none;
 }
 
-.brand-mark-bg {
-  fill: var(--ink);
+.brand .brand-logo {
+  transition: transform var(--duration-fast) var(--ease-smooth-out);
 }
 
-.brand-mark-n {
-  fill: none;
-  stroke: var(--bg);
-  stroke-width: 3.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+.brand:hover .brand-logo {
+  transform: translateY(-1px) scale(1.03);
 }
 
-.brand-name {
-  font-weight: 720;
-  letter-spacing: -0.02em;
-}
-
-.brand-tld {
-  color: var(--muted);
-  font-weight: 560;
+@media (prefers-reduced-motion: reduce) {
+  .brand .brand-logo {
+    transition: none;
+  }
 }
 
 /* -------------------------------------------------------------- Perfil */

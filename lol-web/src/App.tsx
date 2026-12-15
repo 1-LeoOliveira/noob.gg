@@ -11,7 +11,7 @@ import {
 } from "./api";
 import { useDDragon } from "./ddragon";
 import { platformLabel } from "./format";
-import { BrandMark, BrandName, HomeBackdrop, RiotNotice, useHomeSplash } from "./components/Brand";
+import { BrandLogo, HomeBackdrop, RiotNotice, useHomeSplash } from "./components/Brand";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { LiveGamePanel } from "./components/LiveGamePanel";
 import { MatrixLoader, SearchStatus } from "./components/Loader";
@@ -245,8 +245,7 @@ export function App() {
         <HomeBackdrop src={splash.src} />
         <main className="home" id="conteudo">
           <p className="home-brand reveal" style={stagger(0)}>
-            <BrandMark size={34} />
-            <BrandName />
+            <BrandLogo height={132} alt="noob.gg" />
           </p>
           <p className="eyebrow reveal" style={stagger(1)}>
             League of Legends
@@ -286,8 +285,7 @@ export function App() {
       <header className="topbar">
         <div className="topbar-inner">
           <button className="brand" onClick={() => go(null)} aria-label="noob.gg, voltar ao início">
-            <BrandMark />
-            <BrandName />
+            <BrandLogo height={56} />
           </button>
           <SearchForm initial={query} busy={loading} onSearch={(t) => go({ ...t })} />
         </div>

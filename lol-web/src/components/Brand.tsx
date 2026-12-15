@@ -1,20 +1,17 @@
 import { useState } from "react";
 
-// Marca noob.gg: um "n" num quadrado arredondado + o nome.
-export function BrandMark({ size = 24 }: { size?: number }) {
+// Logo noob.gg (mascote + nome), recortada do fundo em public/logo.png
+// (480x360). A altura define o tamanho; a largura segue a proporcao 4:3.
+export function BrandLogo({ height, className = "", alt = "" }: { height: number; className?: string; alt?: string }) {
   return (
-    <svg className="brand-mark" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="9" className="brand-mark-bg" />
-      <path d="M11 22.5v-8c0-2.6 2.1-4.3 5-4.3s5 1.7 5 4.3v8" className="brand-mark-n" />
-    </svg>
-  );
-}
-
-export function BrandName() {
-  return (
-    <span className="brand-name">
-      noob<span className="brand-tld">.gg</span>
-    </span>
+    <img
+      className={`brand-logo ${className}`}
+      src="/logo.png"
+      width={Math.round((height * 4) / 3)}
+      height={height}
+      alt={alt}
+      decoding="async"
+    />
   );
 }
 
