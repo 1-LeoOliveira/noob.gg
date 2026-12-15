@@ -97,10 +97,14 @@ model LolMatch {
   // Baixada pela coleta de builds (partidas dos Desafiantes). Essas sao
   // apagadas quando ficam antigas; as das pesquisas ficam.
   collected       Boolean          @default(false)
+  // Quando a linha do tempo (habilidades, compras, posicoes) foi lida. Nulo
+  // enquanto nao foi; so as partidas coletadas tem.
+  timelineAt      DateTime?
   fetchedAt       DateTime         @default(now())
   participants    LolParticipant[]
 
   @@index([gameStartAt])
+  @@index([collected, timelineAt])
 }
 
 model LolParticipant {
@@ -132,6 +136,13 @@ model LolParticipant {
   // Vazias nas partidas salvas antes de existirem estas colunas.
   runes             Int[]    @default([])
   shards            Int[]    @default([])
+  // Da linha do tempo (so partidas coletadas): ordem das habilidades upadas
+  // ("QWEQ..."), itens comprados em ordem, itens iniciais e a posicao (x, y)
+  // de minuto em minuto do 1o ao 5o minuto.
+  skillOrder        String?
+  itemOrder         Int[]    @default([])
+  startItems        Int[]    @default([])
+  earlyPath         Int[]    @default([])
   largestMultiKill  Int      @default(0)
 
   @@unique([matchId, puuid])
@@ -164,4 +175,15 @@ model LolCollectCursor {
   puuid     String   @id
   platform  String
   checkedAt DateTime
+}
+
+// Nota de atualizacao da Riot resumida (campeoes com buff, nerf ou ajuste).
+// A pagina oficial e lida de tempos em tempos; ver lolPatchNotes.
+model LolPatchNotes {
+  patch     String   @id // nome publico, ex.: "26.24"
+  order     Int // 2624, para achar a mais recente
+  url       String
+  // [{ id, name, change: "buff" | "nerf" | "adjust", abilities: [...] }]
+  champions Json
+  fetchedAt DateTime // ultima vez que a lista de notas foi conferida
 }

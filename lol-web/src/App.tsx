@@ -394,6 +394,7 @@ export function App() {
               position={builds.position}
               onChange={(platform, position) => openBuilds({ ...builds, platform, position }, true)}
               onBack={() => openBuilds({ platform: builds.platform, position: builds.position })}
+              onChampion={(championId, position) => openBuilds({ platform: builds.platform, championId, position })}
               onPlayer={(riotId, platform) => go({ riotId, platform })}
             />
           ) : (

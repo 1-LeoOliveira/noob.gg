@@ -316,6 +316,31 @@ export interface RiotMatchDto {
   };
 }
 
+// Match-V5 timeline: um quadro por minuto com a posicao de cada jogador e os
+// eventos (habilidade upada, item comprado...). So os campos usados.
+export interface RiotTimelineEventDto {
+  type: string;
+  timestamp: number;
+  participantId?: number;
+  skillSlot?: number;
+  levelUpType?: string;
+  itemId?: number;
+  beforeId?: number;
+}
+
+export interface RiotTimelineDto {
+  metadata: { matchId: string; participants: string[] };
+  info: {
+    frameInterval?: number;
+    participants?: { participantId: number; puuid: string }[];
+    frames: {
+      timestamp: number;
+      participantFrames: Record<string, { participantId?: number; position?: { x: number; y: number } }>;
+      events: RiotTimelineEventDto[];
+    }[];
+  };
+}
+
 // ---------------------------------------------------------------- Cliente
 
 export interface HttpResponse {
@@ -501,6 +526,15 @@ export class RiotClient {
       host,
       `/lol/match/v5/matches/by-puuid/${encodeURIComponent(puuid)}/ids?${params}`,
       "Historico de partidas"
+    );
+  }
+
+  getMatchTimeline(platform: string, matchId: string) {
+    const host = this.routing(platform).match;
+    return this.request<RiotTimelineDto>(
+      host,
+      `/lol/match/v5/matches/${encodeURIComponent(matchId)}/timeline`,
+      `Linha do tempo da partida ${matchId}`
     );
   }
 

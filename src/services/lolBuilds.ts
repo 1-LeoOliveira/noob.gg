@@ -1,6 +1,7 @@
 import axios from "axios";
 import { prisma } from "../db";
 import { isValidPlatform } from "../riot/riotClient";
+import { itemPath, junglePath, matchups, skillPlan, TimelineGame } from "./lolBuildsTimeline";
 import { BUILD_PLATFORMS, BUILD_QUEUE } from "./lolCollect";
 import { InvalidPlatformError } from "./lolService";
 
@@ -13,6 +14,9 @@ const POSITIONS = ["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY"] as const;
 const MIN_GAMES_FOR_ONE_PATCH = 10;
 const MAX_ROWS = 1500;
 const RECENT_GAMES = 20;
+// Confrontos: partidas do campeao lidas e minimo de partidas por adversario.
+const MAX_MATCHUP_GAMES = 2000;
+const MIN_MATCHUP_GAMES = 3;
 
 // ------------------------------------------------------- Itens (Data Dragon)
 
@@ -279,6 +283,41 @@ export async function getBuildsOverview(rawPlatform: string, rawPosition?: strin
   };
 }
 
+// Partidas da linha do tempo (so as coletadas tem): habilidades, ordem de
+// compra e, na selva, o caminho dos primeiros minutos.
+function timelineSummary(games: TimelineGame[], position: string | null, catalog: ItemCatalog) {
+  const withTimeline = games.filter((g) => g.skillOrder !== null);
+  return {
+    games: withTimeline.length,
+    skills: skillPlan(withTimeline),
+    items: itemPath(withTimeline, (id) => catalog(id) === "boots"),
+    jungle: position === "JUNGLE" ? junglePath(withTimeline) : null,
+  };
+}
+
+// Resultado do campeao contra cada adversario da rota. Usa todos os jogadores
+// das partidas coletadas (sao todas de elo Desafiante), nao so quem esta no
+// ranking, para ter mais partidas por confronto.
+async function laneMatchups(championId: number, position: string, platforms: string[], patches: string[]) {
+  const match = { ...matchFilter(platforms, patches), collected: true };
+  const mine = await prisma.lolParticipant.findMany({
+    where: { championId, position, match },
+    select: { matchId: true, teamId: true, win: true, championId: true },
+    orderBy: { match: { gameStartAt: "desc" } },
+    take: MAX_MATCHUP_GAMES,
+  });
+  if (mine.length === 0) return { games: 0, wins: 0, opponents: [] };
+  const opponents = await prisma.lolParticipant.findMany({
+    where: { matchId: { in: mine.map((m) => m.matchId) }, position, NOT: { championId } },
+    select: { matchId: true, teamId: true, championId: true },
+  });
+  return {
+    games: mine.length,
+    wins: mine.filter((m) => m.win).length,
+    opponents: matchups(mine, opponents, MIN_MATCHUP_GAMES),
+  };
+}
+
 export async function getChampionBuilds(
   championId: number,
   rawPlatform: string,
@@ -298,6 +337,8 @@ export async function getChampionBuilds(
     position: null as string | null,
     positions: [] as { position: string; games: number }[],
     ...aggregateBuilds([], catalog),
+    timeline: timelineSummary([], null, catalog),
+    matchups: { games: 0, wins: 0, opponents: [] as { key: number; games: number; wins: number }[] },
     recent: [] as unknown[],
   };
   if (allPatches.length === 0 || players.size === 0) return empty;
@@ -329,9 +370,12 @@ export async function getChampionBuilds(
   const position = positions.find((p) => p.position === wanted)?.position ?? positions[0]?.position ?? null;
   const chosen = position ? rows.filter((r) => r.position === position) : rows;
 
-  const names = await prisma.lolRiotName.findMany({
-    where: { puuid: { in: [...new Set(chosen.slice(0, RECENT_GAMES).map((r) => r.puuid))] } },
-  });
+  const [names, lane] = await Promise.all([
+    prisma.lolRiotName.findMany({
+      where: { puuid: { in: [...new Set(chosen.slice(0, RECENT_GAMES).map((r) => r.puuid))] } },
+    }),
+    position ? laneMatchups(championId, position, platforms, patches) : Promise.resolve(empty.matchups),
+  ]);
   const nameOf = new Map(names.map((n) => [n.puuid, `${n.gameName}#${n.tagLine}`]));
 
   return {
@@ -341,6 +385,8 @@ export async function getChampionBuilds(
     position,
     positions,
     ...aggregateBuilds(chosen, catalog),
+    timeline: timelineSummary(chosen, position, catalog),
+    matchups: lane,
     recent: chosen.slice(0, RECENT_GAMES).map((r) => {
       const ladder = players.get(r.puuid);
       return {

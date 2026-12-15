@@ -120,6 +120,46 @@ export const img = {
   },
 };
 
+export interface ChampionSpell {
+  key: "Q" | "W" | "E" | "R";
+  name: string;
+  icon: string;
+}
+
+// Habilidades de um campeao (nome e icone), do arquivo do campeao.
+const spellFiles = new Map<number, Promise<ChampionSpell[]>>();
+
+export function loadChampionSpells(dd: DDragon, championId: number): Promise<ChampionSpell[]> {
+  const id = dd.champions.get(championId)?.id;
+  if (!id) return Promise.resolve([]);
+  let p = spellFiles.get(championId);
+  if (!p) {
+    p = getJson<{ data: Record<string, { spells: { name: string; image: { full: string } }[] }> }>(
+      `${DD}/cdn/${dd.version}/data/pt_BR/champion/${id}.json`
+    ).then((f) =>
+      (f.data[id]?.spells ?? []).slice(0, 4).map((s, i) => ({
+        key: (["Q", "W", "E", "R"] as const)[i],
+        name: s.name,
+        icon: `${DD}/cdn/${dd.version}/img/spell/${s.image.full}`,
+      }))
+    );
+    p.catch(() => spellFiles.delete(championId));
+    spellFiles.set(championId, p);
+  }
+  return p;
+}
+
+// Chave numerica do campeao pelo id do Data Dragon ("MonkeyKing" -> 62).
+export function championKey(dd: DDragon, ddId: string) {
+  for (const [key, c] of dd.champions) if (c.id === ddId) return key;
+  return null;
+}
+
+// Mapa de Summoner's Rift (512 x 512), com a base azul embaixo a esquerda.
+export function mapImage(dd: DDragon) {
+  return `${DD}/cdn/${dd.version}/img/map/map11.png`;
+}
+
 export function championName(dd: DDragon | null, championId: number, fallback: string) {
   return dd?.champions.get(championId)?.name ?? fallback;
 }

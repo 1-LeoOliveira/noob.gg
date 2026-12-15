@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // Banco falso em memoria: so o que a coleta usa.
 const db = vi.hoisted(() => {
   const cursors = new Map<string, { puuid: string; platform: string; checkedAt: Date }>();
-  const stored = new Map<string, { id: string; collected: boolean; gameStartAt: Date }>();
+  const stored = new Map<
+    string,
+    { id: string; platform?: string; collected: boolean; gameStartAt: Date; timelineAt?: Date | null }
+  >();
+  const updates: { where: unknown; data: Record<string, unknown> }[] = [];
   const prisma = {
     lolCollectCursor: {
       findMany: async ({ where }: { where: { puuid: { in: string[] } } }) =>
@@ -15,8 +19,19 @@ const db = vi.hoisted(() => {
       },
     },
     lolMatch: {
-      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
-        where.id.in.filter((id) => stored.has(id)).map((id) => ({ id })),
+      findMany: async ({ where, take }: { where: { id?: { in: string[] }; platform?: string }; take?: number }) =>
+        where.id
+          ? where.id.in.filter((id) => stored.has(id)).map((id) => ({ id }))
+          : [...stored.values()]
+              .filter((m) => m.collected && !m.timelineAt && (m.platform ?? "br1") === where.platform)
+              .sort((a, b) => b.gameStartAt.getTime() - a.gameStartAt.getTime())
+              .slice(0, take)
+              .map((m) => ({ id: m.id })),
+      update: async ({ where, data }: { where: { id: string }; data: { timelineAt: Date } }) => {
+        const m = stored.get(where.id);
+        if (m) m.timelineAt = data.timelineAt;
+        return m;
+      },
       createMany: async ({ data }: { data: { id: string; collected: boolean; gameStartAt: Date }[] }) => {
         data.forEach((m) => stored.set(m.id, m));
         return { count: data.length };
@@ -32,10 +47,16 @@ const db = vi.hoisted(() => {
         return { count };
       },
     },
-    lolParticipant: { createMany: async ({ data }: { data: unknown[] }) => ({ count: data.length }) },
+    lolParticipant: {
+      createMany: async ({ data }: { data: unknown[] }) => ({ count: data.length }),
+      updateMany: async (args: { where: unknown; data: Record<string, unknown> }) => {
+        updates.push(args);
+        return { count: 1 };
+      },
+    },
     $transaction: (ops: Promise<unknown>[]) => Promise.all(ops),
   };
-  return { cursors, stored, prisma };
+  return { cursors, stored, updates, prisma };
 });
 
 vi.mock("../db", () => ({ prisma: db.prisma }));
@@ -46,8 +67,15 @@ vi.mock("./lolLadder", () => ({
     platform === "br1" ? ladder.puuids : ladder.puuids.map((p) => `${platform}:${p}`),
 }));
 
-import { collectAll, collectPlatform, KEEP_COLLECTED_MS, pruneCollected, RECHECK_AFTER_MS } from "./lolCollect";
-import { RiotClient } from "../riot/riotClient";
+import {
+  collectAll,
+  collectPlatform,
+  collectTimelines,
+  KEEP_COLLECTED_MS,
+  pruneCollected,
+  RECHECK_AFTER_MS,
+} from "./lolCollect";
+import { RiotClient, RiotNotFoundError } from "../riot/riotClient";
 import { fakeMatch, fakeParticipant } from "../riot/testFixtures";
 
 const HOUR = 60 * 60_000;
@@ -67,6 +95,7 @@ function fakeClient(matchesOf: (puuid: string) => string[]) {
 beforeEach(() => {
   db.cursors.clear();
   db.stored.clear();
+  db.updates.length = 0;
   ladder.puuids = ["a", "b", "c"];
 });
 
@@ -129,5 +158,58 @@ describe("pruneCollected", () => {
     db.stored.set("new-collected", { id: "new-collected", collected: true, gameStartAt: new Date(now) });
     expect(await pruneCollected(now)).toBe(1);
     expect([...db.stored.keys()].sort()).toEqual(["new-collected", "old-searched"]);
+  });
+});
+
+describe("collectTimelines", () => {
+  const tl = (id: string) => ({
+    metadata: { matchId: id, participants: ["p1"] },
+    info: {
+      frames: [
+        {
+          timestamp: 0,
+          participantFrames: {},
+          events: [
+            { type: "SKILL_LEVEL_UP", timestamp: 1, participantId: 1, skillSlot: 1, levelUpType: "NORMAL" },
+            { type: "ITEM_PURCHASED", timestamp: 2, participantId: 1, itemId: 3006 },
+          ],
+        },
+      ],
+    },
+  });
+
+  it("reads the newest collected matches first, saves each player's summary and marks the match", async () => {
+    const t = 10_000 * HOUR;
+    db.stored.set("BR1_old", { id: "BR1_old", collected: true, gameStartAt: new Date(t - 2 * HOUR) });
+    db.stored.set("BR1_new", { id: "BR1_new", collected: true, gameStartAt: new Date(t - HOUR) });
+    db.stored.set("BR1_site", { id: "BR1_site", collected: false, gameStartAt: new Date(t) });
+    const asked: string[] = [];
+    const client = {
+      getMatchTimeline: async (_p: string, id: string) => {
+        asked.push(id);
+        if (id === "BR1_old") throw new RiotNotFoundError("sem linha do tempo");
+        return tl(id);
+      },
+    } as unknown as RiotClient;
+
+    const r = await collectTimelines(client, "br1", { deadline: Infinity, keepItem: () => true, now: () => t });
+
+    expect(r).toEqual({ platform: "br1", timelines: 2, pending: false });
+    expect(asked).toEqual(["BR1_new", "BR1_old"]);
+    expect(db.updates).toEqual([
+      {
+        where: { matchId: "BR1_new", puuid: "p1" },
+        data: { skillOrder: "Q", itemOrder: [3006], startItems: [3006], earlyPath: [] },
+      },
+    ]);
+    expect(db.stored.get("BR1_old")?.timelineAt).toEqual(new Date(t));
+    expect(db.stored.get("BR1_site")?.timelineAt).toBeUndefined();
+  });
+
+  it("stops at the deadline and reports what is left", async () => {
+    db.stored.set("BR1_1", { id: "BR1_1", collected: true, gameStartAt: new Date(0) });
+    const client = { getMatchTimeline: async () => tl("BR1_1") } as unknown as RiotClient;
+    const r = await collectTimelines(client, "br1", { deadline: 0, keepItem: () => true, now: () => 1 });
+    expect(r).toEqual({ platform: "br1", timelines: 0, pending: true });
   });
 });

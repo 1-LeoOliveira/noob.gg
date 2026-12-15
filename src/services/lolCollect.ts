@@ -1,5 +1,6 @@
 import { prisma } from "../db";
-import { RiotClient } from "../riot/riotClient";
+import { RiotClient, RiotNotFoundError } from "../riot/riotClient";
+import { summarizeTimeline } from "../riot/timelineMapper";
 import { log } from "../utils/logger";
 import { ladderPuuids } from "./lolLadder";
 import { storeMissingMatches } from "./lolService";
@@ -76,6 +77,57 @@ export async function collectPlatform(
   return result;
 }
 
+// Linhas do tempo pedidas juntas; o limitador do cliente segura o ritmo.
+const TIMELINES_PER_BATCH = 5;
+
+export interface TimelineResult {
+  platform: string;
+  timelines: number; // linhas do tempo lidas
+  pending: boolean; // ainda sobrou partida sem linha do tempo
+}
+
+// Le a linha do tempo das partidas coletadas que ainda nao tem, das mais
+// novas para as mais antigas, e guarda o resumo de cada jogador (ordem das
+// habilidades, compras, posicoes). keepItem diz que itens entram na ordem de
+// compra (os completos e as botas).
+export async function collectTimelines(
+  client: RiotClient,
+  platform: string,
+  opts: { deadline: number; keepItem: (itemId: number) => boolean; now?: () => number }
+): Promise<TimelineResult> {
+  const now = opts.now ?? Date.now;
+  const result: TimelineResult = { platform, timelines: 0, pending: false };
+  while (now() < opts.deadline) {
+    const batch = await prisma.lolMatch.findMany({
+      where: { platform, collected: true, timelineAt: null, queueId: BUILD_QUEUE },
+      orderBy: { gameStartAt: "desc" },
+      take: TIMELINES_PER_BATCH,
+      select: { id: true },
+    });
+    if (batch.length === 0) return result;
+    await Promise.all(
+      batch.map(async ({ id }) => {
+        let players: ReturnType<typeof summarizeTimeline> = [];
+        try {
+          players = summarizeTimeline(await client.getMatchTimeline(platform, id), opts.keepItem);
+        } catch (err) {
+          // Sem linha do tempo na Riot: marca como lida para nao pedir de novo.
+          if (!(err instanceof RiotNotFoundError)) throw err;
+        }
+        await prisma.$transaction([
+          ...players.map(({ puuid, ...data }) =>
+            prisma.lolParticipant.updateMany({ where: { matchId: id, puuid }, data })
+          ),
+          prisma.lolMatch.update({ where: { id }, data: { timelineAt: new Date(now()) } }),
+        ]);
+        result.timelines++;
+      })
+    );
+  }
+  result.pending = true;
+  return result;
+}
+
 // Apaga as partidas coletadas antigas (os 10 jogadores vao junto, em cascata).
 export async function pruneCollected(now = Date.now()) {
   const { count } = await prisma.lolMatch.deleteMany({
@@ -87,30 +139,46 @@ export async function pruneCollected(now = Date.now()) {
 
 // Reveza entre os servidores em fatias de tempo, para todos andarem juntos,
 // ate acabar o tempo ou nao sobrar ninguem para verificar.
+// Com keepItem, cada fatia usa a primeira metade para buscar partidas novas e
+// o resto para ler linhas do tempo.
 export async function collectAll(
   client: RiotClient,
   platforms: readonly string[],
-  opts: { deadline: number; sliceMs?: number; now?: () => number }
+  opts: {
+    deadline: number;
+    sliceMs?: number;
+    now?: () => number;
+    keepItem?: (itemId: number) => boolean;
+    // So le linhas do tempo das partidas ja guardadas (sem buscar novas).
+    timelinesOnly?: boolean;
+  }
 ) {
   const now = opts.now ?? Date.now;
   const slice = opts.sliceMs ?? 3 * 60_000;
-  const totals = new Map<string, CollectResult>();
+  const totals = new Map<string, CollectResult & { timelines: number }>();
   let pending = new Set(platforms);
 
   while (pending.size > 0 && now() < opts.deadline) {
     for (const platform of [...pending]) {
       if (now() >= opts.deadline) break;
-      const r = await collectPlatform(client, platform, {
-        deadline: Math.min(opts.deadline, now() + slice),
-        now,
-      });
-      const t = totals.get(platform) ?? { platform, checked: 0, newMatches: 0, waiting: 0 };
+      const sliceEnd = Math.min(opts.deadline, now() + slice);
+      const r = opts.timelinesOnly
+        ? { platform, checked: 0, newMatches: 0, waiting: 0 }
+        : await collectPlatform(client, platform, {
+            deadline: opts.keepItem ? Math.min(sliceEnd, now() + slice / 2) : sliceEnd,
+            now,
+          });
+      const tl = opts.keepItem
+        ? await collectTimelines(client, platform, { deadline: sliceEnd, keepItem: opts.keepItem, now })
+        : { timelines: 0, pending: false };
+      const t = totals.get(platform) ?? { platform, checked: 0, newMatches: 0, waiting: 0, timelines: 0 };
       t.checked += r.checked;
       t.newMatches += r.newMatches;
       t.waiting = r.waiting;
+      t.timelines += tl.timelines;
       totals.set(platform, t);
-      log.info("Coleta de builds", { ...r });
-      if (r.waiting === 0) pending.delete(platform);
+      log.info("Coleta de builds", { ...r, timelines: tl.timelines });
+      if (r.waiting === 0 && !tl.pending) pending.delete(platform);
     }
     pending = new Set([...pending]);
   }

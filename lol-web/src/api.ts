@@ -394,7 +394,42 @@ export interface ChampionBuilds {
   boots: BuildTally<number>[];
   runePages: BuildTally<RunePage>[];
   spells: BuildTally<number[]>[];
+  // Da linha do tempo das partidas (so as coletadas a tem): games pode ser
+  // menor que o total enquanto a coleta le as partidas antigas.
+  timeline: {
+    games: number;
+    skills: {
+      games: number;
+      start: BuildTally<string>[]; // "QEW": os tres primeiros pontos
+      priority: BuildTally<string>[]; // "QEW": ordem em que chegam ao maximo
+      sequence: string; // ordem mais comum, nivel a nivel (ate o 15)
+    };
+    items: {
+      games: number;
+      starts: BuildTally<number[]>[];
+      orders: BuildTally<number[]>[]; // tres primeiros itens completos, em ordem
+      firstItems: BuildTally<number>[];
+    };
+    // So na selva: acampamento no fim de cada minuto (1 a 4), do lado azul.
+    jungle: {
+      games: number;
+      starts: BuildTally<string>[];
+      // Passo a passo; games = quantos seguiram por aquele passo.
+      route: BuildTally<string>[];
+    } | null;
+  };
+  // Contra cada adversario da mesma rota (wins = vitorias deste campeao).
+  matchups: { games: number; wins: number; opponents: BuildTally<number>[] };
   recent: BuildGameRow[];
+}
+
+export type PatchChange = "buff" | "nerf" | "adjust";
+
+export interface PatchNotes {
+  patch: string; // nome publico, ex.: "26.24"
+  url: string;
+  fetchedAt: string;
+  champions: { id: string; name: string; change: PatchChange; abilities: string[] }[];
 }
 
 async function getApi<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -414,6 +449,19 @@ export function fetchBuildsOverview(platform: string, position?: string, signal?
   const sp = new URLSearchParams({ platform });
   if (position) sp.set("position", position);
   return getApi<BuildsOverview>(`/api/lol/builds?${sp}`, signal);
+}
+
+// A nota muda a cada duas semanas: uma busca por sessao basta.
+let patchNotes: Promise<PatchNotes> | null = null;
+
+export function fetchPatchNotes() {
+  if (!patchNotes) {
+    patchNotes = getApi<PatchNotes>("/api/lol/patch-notes");
+    patchNotes.catch(() => {
+      patchNotes = null;
+    });
+  }
+  return patchNotes;
 }
 
 export function fetchChampionBuilds(championId: number, platform: string, position?: string, signal?: AbortSignal) {

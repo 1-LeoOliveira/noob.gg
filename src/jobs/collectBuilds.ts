@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { prisma } from "../db";
 import { DEV_KEY_LIMITS, parseRateLimits, RiotAuthError, RiotClient } from "../riot/riotClient";
+import { itemCatalog } from "../services/lolBuilds";
 import { BUILD_PLATFORMS, collectAll, pruneCollected } from "../services/lolCollect";
 
 // Coleta de builds dos Desafiantes. Uso:
@@ -8,6 +9,7 @@ import { BUILD_PLATFORMS, collectAll, pruneCollected } from "../services/lolColl
 //
 // --minutes   quanto tempo rodar (padrao 25)
 // --platforms servidores (padrao br1,kr,euw1,na1)
+// --timelines-only  so le linhas do tempo das partidas ja guardadas.
 // --share     fatia da chave da Riot usada aqui (padrao 0.6). O resto fica
 //             para o site, que usa a mesma chave ao mesmo tempo.
 
@@ -35,12 +37,18 @@ async function main() {
 
   const started = Date.now();
   console.log(`Coletando ${platforms.join(", ")} por ate ${minutes} min (${Math.round(share * 100)}% da chave).`);
-  const totals = await collectAll(client, platforms, { deadline: started + minutes * 60_000 });
+  // Na ordem de compra entram so os itens completos e as botas.
+  const catalog = await itemCatalog();
+  const totals = await collectAll(client, platforms, {
+    deadline: started + minutes * 60_000,
+    keepItem: (id) => catalog(id) !== "other",
+    timelinesOnly: process.argv.includes("--timelines-only"),
+  });
   const pruned = await pruneCollected();
 
   for (const t of totals) {
     console.log(
-      `${t.platform}: ${t.checked} jogadores verificados, ${t.newMatches} partidas novas, ${t.waiting} esperando`
+      `${t.platform}: ${t.checked} jogadores verificados, ${t.newMatches} partidas novas, ${t.timelines} linhas do tempo, ${t.waiting} esperando`
     );
   }
   console.log(`${pruned} partidas antigas apagadas. Tempo: ${Math.round((Date.now() - started) / 60_000)} min.`);

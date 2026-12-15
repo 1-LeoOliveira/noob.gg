@@ -11,6 +11,18 @@ import {
 } from "../api";
 import { championName, DDragon, img } from "../ddragon";
 import { kdaRatio, percent, platformLabel, ROLES, timeAgo } from "../format";
+import {
+  ChangeMark,
+  changesByChampion,
+  JungleCard,
+  MatchupsCard,
+  PatchBadge,
+  patchName,
+  PatchNotesStrip,
+  PurchaseCard,
+  SkillsCard,
+  usePatchNotes,
+} from "./BuildsInsights";
 import { Icon } from "./Icon";
 import { SearchStatus } from "./Loader";
 import { SlidingTabs } from "./QueueTabs";
@@ -132,6 +144,8 @@ export function BuildsHome({
   const { data, error, retry } = useFetch<BuildsOverview>(`${platform}:${position ?? ""}`, (s) =>
     fetchBuildsOverview(platform, position, s)
   );
+  const notes = usePatchNotes();
+  const changes = useMemo(() => changesByChampion(dd, notes), [dd, notes]);
 
   useEffect(() => {
     document.title = "Builds dos Desafiantes · noob.gg";
@@ -147,7 +161,7 @@ export function BuildsHome({
     <div className="builds">
       <header className="ranking-head">
         <p className="eyebrow reveal" style={stagger(0)}>
-          Builds · Ranqueada Solo/Duo{data?.patch ? ` · patch ${data.patch}` : ""}
+          Builds · Ranqueada Solo/Duo{data?.patch ? ` · atualização ${patchName(data.patch)}` : ""}
         </p>
         <h1 className="ranking-title reveal" style={stagger(1)}>
           O que os Desafiantes estão montando
@@ -157,6 +171,13 @@ export function BuildsHome({
           atual. As partidas novas chegam a cada poucas horas.
         </p>
       </header>
+
+      <PatchNotesStrip
+        dd={dd}
+        notes={notes}
+        hrefOf={(id) => buildsHref(platform, id)}
+        onChampion={onChampion}
+      />
 
       <div className="ranking-controls reveal" style={stagger(3)}>
         <SlidingTabs label="Região" options={BUILD_REGIONS} value={platform} onChange={(p) => onChange(p, position)} />
@@ -211,7 +232,10 @@ export function BuildsHome({
                   >
                     <Icon src={dd ? img.champion(dd, c.championId, name) : null} size={44} />
                     <span className="champ-card-text">
-                      <span className="champ-card-name">{name}</span>
+                      <span className="champ-card-name">
+                        {name}
+                        {changes.get(c.championId) && <ChangeMark change={changes.get(c.championId)!.change} />}
+                      </span>
                       <span className="champ-card-meta">
                         {!position && mainRoles(c.positions).length > 0 && (
                           <span className="champ-card-roles">{mainRoles(c.positions).join(" · ")}</span>
@@ -347,6 +371,7 @@ export function ChampionBuildPage({
   position,
   onChange,
   onBack,
+  onChampion,
   onPlayer,
 }: {
   dd: DDragon | null;
@@ -355,8 +380,11 @@ export function ChampionBuildPage({
   position?: string;
   onChange: (platform: string, position?: string) => void;
   onBack: () => void;
+  onChampion: (championId: number, position?: string) => void;
   onPlayer: (riotId: string, platform: string) => void;
 }) {
+  const notes = usePatchNotes();
+  const change = changesByChampion(dd, notes).get(championId);
   const key = `${championId}:${platform}:${position ?? ""}`;
   const { data, error, retry } = useFetch<ChampionBuilds>(key, (s) =>
     fetchChampionBuilds(championId, platform, position, s)
@@ -387,9 +415,10 @@ export function ChampionBuildPage({
             <h1 className="build-title">Build de {name}</h1>
             <p className="build-meta">
               {data
-                ? `${roleLabel(data.position)} · ${total} ${total === 1 ? "partida" : "partidas"} · ${percent(rate(data))} de vitórias · patch ${data.patches.join(" e ")}`
+                ? `${roleLabel(data.position)} · ${total} ${total === 1 ? "partida" : "partidas"} · ${percent(rate(data))} de vitórias · atualização ${data.patches.map(patchName).join(" e ")}`
                 : `Desafiantes de ${regionLabel(platform)}`}
             </p>
+            {notes && change && <PatchBadge notes={notes} change={change} />}
           </div>
         </div>
       </header>
@@ -508,7 +537,25 @@ export function ChampionBuildPage({
             </section>
           </div>
 
-          <section className="panel build-card reveal" style={stagger(6)} aria-labelledby="b-items">
+          <div className="build-grid">
+            <SkillsCard dd={dd} championId={championId} timeline={data.timeline} total={total} i={6} />
+            <PurchaseCard dd={dd} timeline={data.timeline} i={7} />
+          </div>
+
+          <JungleCard dd={dd} timeline={data.timeline} i={8} />
+
+          {data.position && (
+            <MatchupsCard
+              dd={dd}
+              name={name}
+              matchups={data.matchups}
+              hrefOf={(id) => buildsHref(platform, id, data.position ?? undefined)}
+              onChampion={(id) => onChampion(id, data.position ?? undefined)}
+              i={9}
+            />
+          )}
+
+          <section className="panel build-card reveal" style={stagger(10)} aria-labelledby="b-items">
             <h2 className="panel-label" id="b-items">
               Itens mais usados
             </h2>
@@ -523,7 +570,7 @@ export function ChampionBuildPage({
             </ul>
           </section>
 
-          <section className="panel build-card reveal" style={stagger(7)} aria-labelledby="b-games">
+          <section className="panel build-card reveal" style={stagger(11)} aria-labelledby="b-games">
             <h2 className="panel-label" id="b-games">
               Partidas recentes dos Desafiantes
             </h2>

@@ -18,6 +18,8 @@ import { getPlayerStats } from "../services/lolStats";
 import { getScan, MAX_SCAN_DEPTH, scanStep, startScan } from "../services/lolScan";
 import { getLadder, InvalidQueueError } from "../services/lolLadder";
 import { getBuildsOverview, getChampionBuilds } from "../services/lolBuilds";
+import { getPatchNotes } from "../services/lolPatchNotes";
+import { log } from "../utils/logger";
 import {
   isValidPlatform,
   RiotAuthError,
@@ -217,6 +219,21 @@ lolRouter.get(
       res.json(await getBuildsOverview(platform, position));
     } catch (err) {
       handleRiotError(err, res);
+    }
+  })
+);
+
+// GET /api/lol/patch-notes
+// Campeoes da ultima nota de atualizacao da Riot, com buff, nerf ou ajuste.
+lolRouter.get(
+  "/patch-notes",
+  searchAuth,
+  asyncHandler(async (_req, res) => {
+    try {
+      res.json(await getPatchNotes());
+    } catch (err) {
+      log.warn("Nota de atualizacao indisponivel", { error: err instanceof Error ? err.message : String(err) });
+      res.status(502).json({ error: "Nao foi possivel ler a nota de atualizacao da Riot agora." });
     }
   })
 );
