@@ -2,7 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../db", () => ({ prisma: {} }));
 
-import { aggregateBuilds, BuildGame, classifyItem, ItemCatalog, patchOf } from "./lolBuilds";
+import {
+  aggregateBuilds,
+  BuildGame,
+  classifyItem,
+  ItemCatalog,
+  normalizePosition,
+  patchOf,
+  summarizeChampions,
+} from "./lolBuilds";
 
 // Catalogo falso: 3xxx/6xxx completos, 30xx botas, o resto componente.
 const catalog: ItemCatalog = (id) =>
@@ -68,5 +76,36 @@ describe("aggregateBuilds", () => {
   it("returns empty lists without games", () => {
     const r = aggregateBuilds([], catalog);
     expect(r).toMatchObject({ games: 0, wins: 0, items: [], coreBuilds: [], boots: [], runePages: [], spells: [] });
+  });
+});
+
+describe("summarizeChampions", () => {
+  const rows = [
+    { championId: 81, position: "BOTTOM", games: 30, wins: 18 },
+    { championId: 81, position: "MIDDLE", games: 6, wins: 2 },
+    { championId: 81, position: null, games: 1, wins: 1 },
+    { championId: 64, position: "JUNGLE", games: 20, wins: 10 },
+  ];
+
+  it("adds up every role and lists the roles by games", () => {
+    const [ezreal, lee] = summarizeChampions(rows, null);
+    expect(ezreal).toMatchObject({ championId: 81, games: 37, wins: 21 });
+    expect(ezreal.positions).toEqual([
+      { position: "BOTTOM", games: 30 },
+      { position: "MIDDLE", games: 6 },
+    ]);
+    expect(lee).toMatchObject({ championId: 64, games: 20 });
+  });
+
+  it("keeps only champions played in the chosen role, with that role's numbers", () => {
+    const mids = summarizeChampions(rows, "MIDDLE");
+    expect(mids).toHaveLength(1);
+    expect(mids[0]).toMatchObject({ championId: 81, games: 6, wins: 2 });
+  });
+
+  it("accepts only known roles", () => {
+    expect(normalizePosition("middle")).toBe("MIDDLE");
+    expect(normalizePosition("ARAM")).toBeNull();
+    expect(normalizePosition(undefined)).toBeNull();
   });
 });

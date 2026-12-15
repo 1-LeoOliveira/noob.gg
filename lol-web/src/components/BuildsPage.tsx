@@ -26,6 +26,18 @@ export const BUILD_REGIONS = [
   { id: "na1", label: "NA" },
 ];
 
+export const ROLE_TABS = [{ id: "all", label: "Todas" }, ...ROLES.map((r) => ({ id: r.id as string, label: r.label }))];
+
+// Rotas que aparecem no cartao do campeao: as que somam pelo menos 15% das
+// partidas dele (no maximo duas).
+function mainRoles(positions: { position: string; games: number }[]) {
+  const total = positions.reduce((n, p) => n + p.games, 0);
+  return positions
+    .filter((p) => p.games / Math.max(total, 1) >= 0.15)
+    .slice(0, 2)
+    .map((p) => roleLabel(p.position));
+}
+
 // Com menos partidas que isso, a pagina avisa que a amostra e pequena.
 const SMALL_SAMPLE = 20;
 
@@ -106,16 +118,20 @@ function LoadError({ error, onRetry }: { error: ApiError; onRetry: () => void })
 export function BuildsHome({
   dd,
   platform,
-  onPlatform,
+  position,
+  onChange,
   onChampion,
 }: {
   dd: DDragon | null;
   platform: string;
-  onPlatform: (platform: string) => void;
+  position?: string;
+  onChange: (platform: string, position?: string) => void;
   onChampion: (championId: number) => void;
 }) {
   const [filter, setFilter] = useState("");
-  const { data, error, retry } = useFetch<BuildsOverview>(platform, (s) => fetchBuildsOverview(platform, s));
+  const { data, error, retry } = useFetch<BuildsOverview>(`${platform}:${position ?? ""}`, (s) =>
+    fetchBuildsOverview(platform, position, s)
+  );
 
   useEffect(() => {
     document.title = "Builds dos Desafiantes · noob.gg";
@@ -143,7 +159,14 @@ export function BuildsHome({
       </header>
 
       <div className="ranking-controls reveal" style={stagger(3)}>
-        <SlidingTabs label="Região" options={BUILD_REGIONS} value={platform} onChange={onPlatform} />
+        <SlidingTabs label="Região" options={BUILD_REGIONS} value={platform} onChange={(p) => onChange(p, position)} />
+        <SlidingTabs
+          label="Rota"
+          className="builds-roles"
+          options={ROLE_TABS}
+          value={position ?? "all"}
+          onChange={(r) => onChange(platform, r === "all" ? undefined : r)}
+        />
         <label className="ranking-filter builds-filter">
           <span className="sr-only">Procurar campeão</span>
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -165,7 +188,11 @@ export function BuildsHome({
         <SearchStatus text="Carregando campeões" />
       ) : data.champions.length === 0 ? (
         <div className="panel builds-state">
-          <p>Ainda não há partidas coletadas nesta região. Elas chegam com a próxima coleta.</p>
+          <p>
+            {position
+              ? `Ainda não há partidas de ${roleLabel(position)} coletadas nesta região.`
+              : "Ainda não há partidas coletadas nesta região. Elas chegam com a próxima coleta."}
+          </p>
         </div>
       ) : (
         <>
@@ -179,13 +206,16 @@ export function BuildsHome({
                 <li key={c.championId} className="reveal" style={stagger(Math.min(i, 10))}>
                   <a
                     className="champ-card"
-                    href={buildsHref(platform, c.championId)}
+                    href={buildsHref(platform, c.championId, position)}
                     onClick={navClick(() => onChampion(c.championId))}
                   >
                     <Icon src={dd ? img.champion(dd, c.championId, name) : null} size={44} />
                     <span className="champ-card-text">
                       <span className="champ-card-name">{name}</span>
                       <span className="champ-card-meta">
+                        {!position && mainRoles(c.positions).length > 0 && (
+                          <span className="champ-card-roles">{mainRoles(c.positions).join(" · ")}</span>
+                        )}
                         {c.games} {c.games === 1 ? "partida" : "partidas"} · {percent(rate(c))}
                       </span>
                     </span>
@@ -195,7 +225,9 @@ export function BuildsHome({
             })}
           </ul>
           {champions.length === 0 && (
-            <p className="muted builds-empty">Nenhum campeão com "{filter}" com partidas nesta região.</p>
+            <p className="muted builds-empty">
+              Nenhum campeão com "{filter}" com partidas {position ? `de ${roleLabel(position)} ` : ""}nesta região.
+            </p>
           )}
         </>
       )}
@@ -364,7 +396,7 @@ export function ChampionBuildPage({
 
       <div className="ranking-controls reveal" style={stagger(1)}>
         <SlidingTabs label="Região" options={BUILD_REGIONS} value={platform} onChange={(p) => onChange(p, position)} />
-        {roleOptions.length > 1 && data?.position && (
+        {roleOptions.length > 0 && data?.position && (
           <SlidingTabs label="Rota" options={roleOptions} value={data.position} onChange={(r) => onChange(platform, r)} />
         )}
       </div>

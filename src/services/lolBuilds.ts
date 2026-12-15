@@ -202,27 +202,77 @@ function matchFilter(platforms: string[], patches: string[]) {
   };
 }
 
-// Lista de campeoes com partidas dos Desafiantes no patch atual.
-export async function getBuildsOverview(rawPlatform: string) {
+export interface ChampionRoleRow {
+  championId: number;
+  position: string | null;
+  games: number;
+  wins: number;
+}
+
+export function normalizePosition(raw: string | undefined): string | null {
+  const p = raw?.trim().toUpperCase();
+  return p && (POSITIONS as readonly string[]).includes(p) ? p : null;
+}
+
+// Junta as contagens por campeao e rota. Com uma rota escolhida, so ficam os
+// campeoes jogados nela, com os numeros daquela rota.
+export function summarizeChampions(rows: ChampionRoleRow[], position: string | null) {
+  const map = new Map<
+    number,
+    { championId: number; games: number; wins: number; positions: { position: string; games: number }[] }
+  >();
+  for (const r of rows) {
+    const c = map.get(r.championId) ?? { championId: r.championId, games: 0, wins: 0, positions: [] };
+    if (!position || r.position === position) {
+      c.games += r.games;
+      c.wins += r.wins;
+    }
+    if (r.position && (POSITIONS as readonly string[]).includes(r.position)) {
+      c.positions.push({ position: r.position, games: r.games });
+    }
+    map.set(r.championId, c);
+  }
+  return [...map.values()]
+    .filter((c) => c.games > 0)
+    .map((c) => ({ ...c, positions: c.positions.sort((a, b) => b.games - a.games) }))
+    .sort((a, b) => b.games - a.games);
+}
+
+// Lista de campeoes com partidas dos Desafiantes no patch atual, com a rota
+// em que cada um foi jogado. rawPosition filtra uma rota (TOP, JUNGLE...).
+export async function getBuildsOverview(rawPlatform: string, rawPosition?: string) {
   const platforms = resolvePlatforms(rawPlatform);
+  const position = normalizePosition(rawPosition);
   const [players, patches] = await Promise.all([ladderPlayers(platforms), recentPatches(platforms)]);
   if (patches.length === 0 || players.size === 0) {
-    return { platforms, patch: null, games: 0, champions: [] };
+    return { platforms, position, patch: null, games: 0, champions: [] };
   }
   const where = {
     puuid: { in: [...players.keys()] },
     match: matchFilter(platforms, patches.slice(0, 1)),
   };
   const [all, won] = await Promise.all([
-    prisma.lolParticipant.groupBy({ by: ["championId"], where, _count: { _all: true } }),
-    prisma.lolParticipant.groupBy({ by: ["championId"], where: { ...where, win: true }, _count: { _all: true } }),
+    prisma.lolParticipant.groupBy({ by: ["championId", "position"], where, _count: { _all: true } }),
+    prisma.lolParticipant.groupBy({
+      by: ["championId", "position"],
+      where: { ...where, win: true },
+      _count: { _all: true },
+    }),
   ]);
-  const wins = new Map(won.map((w) => [w.championId, w._count._all]));
-  const champions = all
-    .map((c) => ({ championId: c.championId, games: c._count._all, wins: wins.get(c.championId) ?? 0 }))
-    .sort((a, b) => b.games - a.games);
+  const key = (r: { championId: number; position: string | null }) => `${r.championId}:${r.position}`;
+  const wins = new Map(won.map((w) => [key(w), w._count._all]));
+  const champions = summarizeChampions(
+    all.map((r) => ({
+      championId: r.championId,
+      position: r.position,
+      games: r._count._all,
+      wins: wins.get(key(r)) ?? 0,
+    })),
+    position
+  );
   return {
     platforms,
+    position,
     patch: patches[0],
     games: champions.reduce((n, c) => n + c.games, 0),
     champions,

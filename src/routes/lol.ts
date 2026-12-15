@@ -204,15 +204,17 @@ lolRouter.get(
   })
 );
 
-// GET /api/lol/builds?platform=all
-// Campeoes com partidas dos Desafiantes no patch atual (br1, kr, euw1, na1).
+// GET /api/lol/builds?platform=all&position=MIDDLE
+// Campeoes com partidas dos Desafiantes no patch atual (br1, kr, euw1, na1),
+// com as rotas de cada um; position filtra uma rota.
 lolRouter.get(
   "/builds",
   searchAuth,
   asyncHandler(async (req, res) => {
     const platform = typeof req.query.platform === "string" ? req.query.platform : "all";
     try {
-      res.json(await getBuildsOverview(platform));
+      const position = typeof req.query.position === "string" ? req.query.position : undefined;
+      res.json(await getBuildsOverview(platform, position));
     } catch (err) {
       handleRiotError(err, res);
     }

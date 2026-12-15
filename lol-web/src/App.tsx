@@ -107,7 +107,7 @@ function readBuilds(): BuildsView | null {
 function writeBuildsUrl(v: BuildsView, replace = false) {
   const sp = new URLSearchParams({ pagina: "builds", servidor: v.platform });
   if (v.championId) sp.set("campeao", String(v.championId));
-  if (v.championId && v.position) sp.set("rota", v.position);
+  if (v.position) sp.set("rota", v.position);
   if (replace) window.history.replaceState(null, "", `?${sp}`);
   else window.history.pushState(null, "", `?${sp}`);
 }
@@ -393,15 +393,18 @@ export function App() {
               platform={builds.platform}
               position={builds.position}
               onChange={(platform, position) => openBuilds({ ...builds, platform, position }, true)}
-              onBack={() => openBuilds({ platform: builds.platform })}
+              onBack={() => openBuilds({ platform: builds.platform, position: builds.position })}
               onPlayer={(riotId, platform) => go({ riotId, platform })}
             />
           ) : (
             <BuildsHome
               dd={dd}
               platform={builds.platform}
-              onPlatform={(platform) => openBuilds({ platform }, true)}
-              onChampion={(championId) => openBuilds({ platform: builds.platform, championId })}
+              position={builds.position}
+              onChange={(platform, position) => openBuilds({ platform, position }, true)}
+              onChampion={(championId) =>
+                openBuilds({ platform: builds.platform, championId, position: builds.position })
+              }
             />
           )}
         </main>

@@ -342,9 +342,11 @@ export async function fetchLadder(platform: string, queue: LadderQueue, signal?:
 
 export interface BuildsOverview {
   platforms: string[];
+  position: string | null;
   patch: string | null;
   games: number;
-  champions: { championId: number; games: number; wins: number }[];
+  // Com uma rota escolhida, games e wins sao so daquela rota.
+  champions: { championId: number; games: number; wins: number; positions: { position: string; games: number }[] }[];
 }
 
 export interface BuildTally<K> {
@@ -408,8 +410,10 @@ async function getApi<T>(url: string, signal?: AbortSignal): Promise<T> {
   return body as T;
 }
 
-export function fetchBuildsOverview(platform: string, signal?: AbortSignal) {
-  return getApi<BuildsOverview>(`/api/lol/builds?platform=${encodeURIComponent(platform)}`, signal);
+export function fetchBuildsOverview(platform: string, position?: string, signal?: AbortSignal) {
+  const sp = new URLSearchParams({ platform });
+  if (position) sp.set("position", position);
+  return getApi<BuildsOverview>(`/api/lol/builds?${sp}`, signal);
 }
 
 export function fetchChampionBuilds(championId: number, platform: string, position?: string, signal?: AbortSignal) {

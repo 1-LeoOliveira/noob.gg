@@ -3627,3 +3627,28 @@ button {
     transform: none;
   }
 }
+
+/* Filtro de rota das builds e rotas no cartao do campeao. */
+.builds-roles {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.builds-roles::-webkit-scrollbar {
+  display: none;
+}
+
+.builds-roles .t-tab {
+  flex-shrink: 0;
+}
+
+.champ-card-roles {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
