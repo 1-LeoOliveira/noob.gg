@@ -75,7 +75,7 @@ export async function startServer(
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
   };
   agent.on("change", (state) => {
-    for (const ws of clients) send(ws, { type: "state", state });
+    for (const ws of clients) send(ws, { type: "state", state, now: Date.now() });
   });
 
   const server = http.createServer(async (req, res) => {
@@ -142,7 +142,7 @@ export async function startServer(
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       clients.add(ws);
-      send(ws, { type: "state", state: agent.state });
+      send(ws, { type: "state", state: agent.state, now: Date.now() });
       ws.on("message", async (raw) => {
         let msg: { type?: string; id?: number; name?: string; args?: Record<string, unknown> };
         try {

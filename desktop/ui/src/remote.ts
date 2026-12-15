@@ -38,6 +38,21 @@ export interface State {
   autoAccept: boolean;
 }
 
+// Os prazos vem no relogio do PC; o do celular pode estar alguns segundos
+// diferente. Converte para o relogio do celular.
+export function toLocalClock(state: State, pcNow: number | undefined, phoneNow = Date.now()): State {
+  if (typeof pcNow !== "number") return state;
+  const shift = phoneNow - pcNow;
+  return {
+    ...state,
+    readyCheck: state.readyCheck ? { ...state.readyCheck, endsAt: state.readyCheck.endsAt + shift } : null,
+    champSelect:
+      state.champSelect && state.champSelect.endsAt !== null
+        ? { ...state.champSelect, endsAt: state.champSelect.endsAt + shift }
+        : state.champSelect,
+  };
+}
+
 export type Link = "connecting" | "open" | "closed" | "unpaired";
 
 export function useRemote(token: string | null) {
@@ -63,7 +78,7 @@ export function useRemote(token: string | null) {
       };
       socket.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
-        if (msg.type === "state") setState(msg.state);
+        if (msg.type === "state") setState(toLocalClock(msg.state, msg.now));
         if (msg.type === "result") {
           const p = pending.current.get(msg.id);
           pending.current.delete(msg.id);

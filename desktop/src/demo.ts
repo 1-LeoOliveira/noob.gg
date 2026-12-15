@@ -34,12 +34,14 @@ export function demoClient(): Lcu {
   const sendSession = () => emit("/lol-champ-select/v1/session", structuredClone(session));
   const action = (id: number) => session.actions.flat().find((a) => a.id === id)!;
 
-  // Partida encontrada 8 s depois de abrir.
-  setTimeout(() => {
-    setPhase("ReadyCheck");
-    ready = { state: "InProgress", playerResponse: "None", timer: 0 };
-    emit("/lol-matchmaking/v1/ready-check", ready);
-  }, 8000);
+  // Partida encontrada 8 s depois de abrir (e de novo depois de recusar).
+  const findMatch = () =>
+    setTimeout(() => {
+      setPhase("ReadyCheck");
+      ready = { state: "InProgress", playerResponse: "None", timer: 0 };
+      emit("/lol-matchmaking/v1/ready-check", ready);
+    }, 8000);
+  findMatch();
 
   const lcu = Object.assign(ev, {
     connect: async () => {},
@@ -62,12 +64,17 @@ export function demoClient(): Lcu {
           setPhase("ChampSelect");
           emit("/lol-matchmaking/v1/ready-check", null, "Delete");
           sendSession();
-        }, 1500);
+        }, 4000);
         return null;
       }
       if (path.endsWith("/ready-check/decline")) {
-        setPhase("Matchmaking");
-        emit("/lol-matchmaking/v1/ready-check", null, "Delete");
+        ready = { state: "InProgress", playerResponse: "Declined", timer: 0 };
+        emit("/lol-matchmaking/v1/ready-check", ready);
+        setTimeout(() => {
+          setPhase("Matchmaking");
+          emit("/lol-matchmaking/v1/ready-check", null, "Delete");
+          findMatch();
+        }, 2500);
         return null;
       }
       const m = path.match(/actions\/(\d+)(\/complete)?$/);

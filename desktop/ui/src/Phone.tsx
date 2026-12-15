@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { champIcon, champName, DDragon, runeIcon, spellIcon, useDDragon } from "./ddragon";
 import { ChampSelect, readToken, State, useRemote } from "./remote";
+import { ReadyCheckScreen } from "./ReadyCheck";
 import { Icon, Logo, POSITION_LABEL, Toggle, useNow } from "./ui";
 
 // Tela do celular: aviso de partida, selecao de campeoes, runas e feiticos.
 
-type Call = <T = unknown>(name: string, args?: Record<string, unknown>) => Promise<T>;
+export type Call = <T = unknown>(name: string, args?: Record<string, unknown>) => Promise<T>;
 
 const PHASE_LABEL: Record<string, string> = {
   PLANNING: "Intenção",
@@ -123,7 +124,7 @@ function Body({ dd, state, call }: { dd: DDragon | null; state: State; call: Cal
     </section>
   );
 
-  if (state.phase === "ReadyCheck" && state.readyCheck) return <ReadyCheckCard state={state} call={call} />;
+  if (state.phase === "ReadyCheck" && state.readyCheck) return <ReadyCheckScreen state={state} call={call} />;
   if (state.phase === "ChampSelect" && state.champSelect) return <ChampSelectScreen dd={dd} cs={state.champSelect} call={call} />;
   if (["GameStart", "InProgress", "Reconnect"].includes(state.phase)) {
     return (
@@ -151,47 +152,6 @@ function Body({ dd, state, call }: { dd: DDragon | null; state: State; call: Cal
       </section>
       {auto}
     </>
-  );
-}
-
-// -------------------------------------------------------- Aviso de partida
-
-function ReadyCheckCard({ state, call }: { state: State; call: Call }) {
-  const rc = state.readyCheck!;
-  const now = useNow(rc.response === "None");
-  const left = Math.max(0, Math.ceil((rc.endsAt - now) / 1000));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const act = (name: "accept" | "decline") => {
-    setBusy(true);
-    setError(null);
-    call(name)
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setBusy(false));
-  };
-  if (rc.response !== "None") {
-    return (
-      <section className="card center">
-        <h1>{rc.response === "Accepted" ? "Partida aceita" : "Partida recusada"}</h1>
-        <p className="muted">{rc.response === "Accepted" ? "Esperando os outros jogadores aceitarem." : "Você voltou para a fila."}</p>
-      </section>
-    );
-  }
-  return (
-    <section className="card center ready">
-      <h1>Partida encontrada</h1>
-      <div className="ready-timer" aria-label={`${left} segundos`}>
-        <span style={{ width: `${(left / 12) * 100}%` }} />
-      </div>
-      <p className="muted">{left} s para responder</p>
-      <button className="btn btn--accept" disabled={busy} onClick={() => act("accept")}>
-        Aceitar
-      </button>
-      <button className="btn btn--ghost" disabled={busy} onClick={() => act("decline")}>
-        Recusar
-      </button>
-      {error && <p className="error">{error}</p>}
-    </section>
   );
 }
 
