@@ -13,6 +13,7 @@ async function main() {
     autoAccept: settings.value.autoAccept,
     onAutoAcceptChange: (on) => settings.update({ autoAccept: on }),
     noobggUrl: process.env.NOOBGG_URL,
+    log: (line) => console.log(new Date().toISOString(), line),
     ...(process.argv.includes("--demo")
       ? { findClient: async () => ({ port: 0, password: "" }), connect: () => demoClient() }
       : {}),

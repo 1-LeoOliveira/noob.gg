@@ -1,4 +1,5 @@
 import { app, BrowserWindow, Menu, nativeImage, shell, Tray } from "electron";
+import fs from "fs";
 import path from "path";
 import { Agent } from "./agent";
 import { RemoteServer, startServer } from "./server";
@@ -28,6 +29,7 @@ async function start() {
   agent = new Agent({
     autoAccept: settings.value.autoAccept,
     onAutoAcceptChange: (on) => settings.update({ autoAccept: on }),
+    log: writeLog,
   });
   agent.on("change", () => updateTray());
   agent.start();
@@ -41,6 +43,22 @@ async function start() {
 
   // Aberto pelo atalho de inicializacao: so a bandeja.
   if (!process.argv.includes("--hidden")) showWindow();
+}
+
+// Registro do que o app viu do cliente (fases, aviso de partida), para
+// entender quando algo nao aparece no celular. Recomeca quando passa de 256 KB.
+function logFile() {
+  return path.join(app.getPath("userData"), "noobgg.log");
+}
+
+function writeLog(line: string) {
+  try {
+    const file = logFile();
+    if (fs.existsSync(file) && fs.statSync(file).size > 256 * 1024) fs.writeFileSync(file, "");
+    fs.appendFileSync(file, `${new Date().toLocaleString("pt-BR")} ${line}\n`);
+  } catch {
+    // sem registro: o app segue funcionando
+  }
 }
 
 function updateTray() {
@@ -64,6 +82,7 @@ function updateTray() {
         checked: app.getLoginItemSettings().openAtLogin,
         click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked, args: ["--hidden"] }),
       },
+      { label: "Abrir registro", click: () => void shell.openPath(logFile()) },
       { type: "separator" },
       {
         label: "Sair",

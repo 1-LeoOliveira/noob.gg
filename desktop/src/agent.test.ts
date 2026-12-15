@@ -69,6 +69,36 @@ describe("Agent", () => {
     agent.stop();
   });
 
+  it("finds the match by asking the client when no ready-check event comes", async () => {
+    vi.useFakeTimers();
+    const gets: Record<string, unknown> = { "/lol-gameflow/v1/gameflow-phase": "Matchmaking" };
+    const { agent, calls } = await started(gets, { autoAccept: true });
+    gets["/lol-gameflow/v1/gameflow-phase"] = "ReadyCheck";
+    gets["/lol-matchmaking/v1/ready-check"] = { state: "InProgress", playerResponse: "None", timer: 1 };
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(agent.state.phase).toBe("ReadyCheck");
+    expect(agent.state.readyCheck).toMatchObject({ state: "InProgress", response: "None" });
+    // O contador nao muda quando o cliente so atualiza o tempo.
+    const endsAt = agent.state.readyCheck?.endsAt;
+    gets["/lol-matchmaking/v1/ready-check"] = { state: "InProgress", playerResponse: "None", timer: 2 };
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(agent.state.readyCheck?.endsAt).toBe(endsAt);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toEqual([["POST", "/lol-matchmaking/v1/ready-check/accept", undefined]]);
+    agent.stop();
+  });
+
+  it("reads the ready check carried by the queue search event", async () => {
+    const { agent, lcu } = await started({ "/lol-gameflow/v1/gameflow-phase": "ReadyCheck" });
+    lcu.emit("event", {
+      uri: "/lol-matchmaking/v1/search",
+      eventType: "Update",
+      data: { searchState: "Found", readyCheck: { state: "InProgress", playerResponse: "None", timer: 0 } },
+    });
+    expect(agent.state.readyCheck).toMatchObject({ state: "InProgress", response: "None" });
+    agent.stop();
+  });
+
   it("does not accept by itself when auto accept is off", async () => {
     const { agent, lcu, calls } = await started({});
     vi.useFakeTimers();

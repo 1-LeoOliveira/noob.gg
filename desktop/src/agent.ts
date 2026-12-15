@@ -32,17 +32,26 @@ export interface AgentOptions {
   noobggUrl?: string;
   findClient?: typeof findClient;
   connect?: (auth: { port: number; password: string }) => Lcu;
+  log?: (line: string) => void;
 }
 
 const SEARCH_EVERY_MS = 3000;
 // Espera um pouco antes de aceitar sozinho, para dar tempo de ver o aviso.
 const AUTO_ACCEPT_DELAY_MS = 1500;
+// Os eventos do cliente nem sempre trazem o aviso de partida, entao o app
+// tambem pergunta: a cada segundo na fila e no aviso, a cada 3 s no resto.
+const POLL_MS = 1000;
+const PHASE = "/lol-gameflow/v1/gameflow-phase";
+const READY_CHECK = "/lol-matchmaking/v1/ready-check";
 
 export class Agent extends EventEmitter {
   state: AgentState;
   private lcu: Lcu | null = null;
   private timer: NodeJS.Timeout | null = null;
   private autoAcceptTimer: NodeJS.Timeout | null = null;
+  private poll: NodeJS.Timeout | null = null;
+  private polls = 0;
+  private syncing = false;
   private stopped = false;
   private suggestions = new Map<string, { at: number; data: unknown }>();
 
@@ -66,8 +75,13 @@ export class Agent extends EventEmitter {
   stop() {
     this.stopped = true;
     if (this.timer) clearTimeout(this.timer);
+    this.stopPolling();
     this.lcu?.close();
     this.lcu = null;
+  }
+
+  private log(line: string) {
+    this.opts.log?.(line);
   }
 
   private set(patch: Partial<AgentState>) {
@@ -87,6 +101,8 @@ export class Agent extends EventEmitter {
         lcu.on("event", (e: LcuEvent) => this.onEvent(e));
         lcu.on("close", () => this.onClose());
         await this.loadAll();
+        this.log(`cliente conectado (fase ${this.state.phase})`);
+        this.startPolling();
         return;
       }
     } catch {
@@ -98,6 +114,8 @@ export class Agent extends EventEmitter {
   }
 
   private onClose() {
+    this.log("cliente fechado");
+    this.stopPolling();
     this.lcu = null;
     this.set({ client: "searching", summoner: null, phase: "None", readyCheck: null, champSelect: null });
     this.timer = setTimeout(() => void this.search(), SEARCH_EVERY_MS);
@@ -107,8 +125,8 @@ export class Agent extends EventEmitter {
     const lcu = this.lcu!;
     const [me, phase, ready, session] = await Promise.all([
       lcu.get<{ gameName?: string; displayName?: string }>("/lol-summoner/v1/current-summoner"),
-      lcu.get<string>("/lol-gameflow/v1/gameflow-phase"),
-      lcu.get<RawReadyCheck>("/lol-matchmaking/v1/ready-check"),
+      lcu.get<string>(PHASE),
+      lcu.get<RawReadyCheck>(READY_CHECK),
       lcu.get<RawSession>("/lol-champ-select/v1/session"),
     ]);
     const now = Date.now();
@@ -125,18 +143,65 @@ export class Agent extends EventEmitter {
   private onEvent(e: LcuEvent) {
     const now = Date.now();
     const gone = e.eventType === "Delete";
-    if (e.uri === "/lol-gameflow/v1/gameflow-phase") {
-      const phase = typeof e.data === "string" ? e.data : "None";
-      this.set({
-        phase,
-        readyCheck: phase === "ReadyCheck" ? this.state.readyCheck : null,
-        champSelect: phase === "ChampSelect" ? this.state.champSelect : null,
-      });
-    } else if (e.uri === "/lol-matchmaking/v1/ready-check") {
-      this.set({ readyCheck: gone ? null : readyCheckView(e.data as RawReadyCheck, now) });
-      this.maybeAutoAccept();
+    if (e.uri === PHASE) {
+      this.applyPhase(typeof e.data === "string" ? e.data : "None");
+    } else if (e.uri === READY_CHECK) {
+      this.applyReadyCheck(gone ? null : readyCheckView(e.data as RawReadyCheck, now));
+    } else if (e.uri === "/lol-matchmaking/v1/search") {
+      // A busca tambem carrega o aviso de partida.
+      const raw = gone ? null : (e.data as { readyCheck?: RawReadyCheck } | null)?.readyCheck;
+      if (raw) this.applyReadyCheck(readyCheckView(raw, now));
     } else if (e.uri === "/lol-champ-select/v1/session") {
       this.set({ champSelect: gone ? null : champSelectView(e.data as RawSession, now) });
+    }
+  }
+
+  private applyPhase(phase: string) {
+    if (phase === this.state.phase) return;
+    this.log(`fase ${this.state.phase} -> ${phase}`);
+    this.set({
+      phase,
+      readyCheck: phase === "ReadyCheck" ? this.state.readyCheck : null,
+      champSelect: phase === "ChampSelect" ? this.state.champSelect : null,
+    });
+    // O aviso ainda nao chegou por evento: busca agora.
+    if (phase === "ReadyCheck" && !this.state.readyCheck) void this.sync();
+  }
+
+  // Guarda o aviso so quando muda o estado ou a resposta, para o contador do
+  // celular nao pular a cada atualizacao.
+  private applyReadyCheck(view: ReadyCheckView | null) {
+    const prev = this.state.readyCheck;
+    if (!view && !prev) return;
+    if (view && prev && view.state === prev.state && view.response === prev.response) return;
+    this.log(view ? `aviso de partida: ${view.state}, resposta ${view.response}` : "aviso de partida fechado");
+    this.set({ readyCheck: view });
+    this.maybeAutoAccept();
+  }
+
+  private startPolling() {
+    this.stopPolling();
+    this.poll = setInterval(() => void this.sync(), POLL_MS);
+  }
+
+  private stopPolling() {
+    if (this.poll) clearInterval(this.poll);
+    this.poll = null;
+  }
+
+  private async sync() {
+    const lcu = this.lcu;
+    if (!lcu || this.syncing) return;
+    this.syncing = true;
+    try {
+      this.polls++;
+      const queued = () => this.state.phase === "Matchmaking" || this.state.phase === "ReadyCheck";
+      if (queued() || this.polls % 3 === 0) this.applyPhase((await lcu.get<string>(PHASE)) ?? "None");
+      if (queued()) this.applyReadyCheck(readyCheckView(await lcu.get<RawReadyCheck>(READY_CHECK), Date.now()));
+    } catch {
+      // cliente ocupado ou fechando: tenta de novo no proximo
+    } finally {
+      this.syncing = false;
     }
   }
 
@@ -148,7 +213,10 @@ export class Agent extends EventEmitter {
       this.autoAcceptTimer = null;
       const now = this.state.readyCheck;
       if (this.state.autoAccept && now?.state === "InProgress" && now.response === "None") {
-        void this.lcu?.request("POST", "/lol-matchmaking/v1/ready-check/accept").catch(() => {});
+        this.log("aceitando sozinho");
+        void this.lcu
+          ?.request("POST", READY_CHECK + "/accept")
+          .catch((err: Error) => this.log(`falha ao aceitar: ${err.message}`));
       }
     }, AUTO_ACCEPT_DELAY_MS);
   }

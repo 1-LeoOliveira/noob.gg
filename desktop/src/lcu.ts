@@ -86,6 +86,7 @@ export interface LcuEvent {
 const SUBSCRIPTIONS = [
   "OnJsonApiEvent_lol-gameflow_v1_gameflow-phase",
   "OnJsonApiEvent_lol-matchmaking_v1_ready-check",
+  "OnJsonApiEvent_lol-matchmaking_v1_search",
   "OnJsonApiEvent_lol-champ-select_v1_session",
 ];
 
