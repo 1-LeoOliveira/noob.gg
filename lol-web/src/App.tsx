@@ -85,8 +85,14 @@ function pushRecent(t: SearchTarget): SearchTarget[] {
   return next;
 }
 
+// A Riot ignora maiusculas e espacos no nome: "zerorespect#0000" acha
+// "zero respect#0000". A chave compara do mesmo jeito.
+function playerKey(t: SearchTarget) {
+  return `${t.platform}:${t.riotId.replace(/\s+/g, "").toLowerCase()}`;
+}
+
 function samePlayer(a: SearchTarget | null, b: SearchTarget | null) {
-  return Boolean(a && b && a.platform === b.platform && a.riotId.toLowerCase() === b.riotId.toLowerCase());
+  return Boolean(a && b && playerKey(a) === playerKey(b));
 }
 
 // ---------------------------------------------------------------- App
@@ -95,6 +101,9 @@ export function App() {
   const dd = useDDragon();
   const [query, setQuery] = useState<Query | null>(readUrl);
   const [data, setData] = useState<SearchResult | null>(null);
+  // Qual pesquisa (como foi digitada) trouxe `data`. Sem isso, um nome
+  // digitado diferente do oficial deixava o esqueleto na tela para sempre.
+  const [dataFor, setDataFor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<ApiError | null>(null);
   // Janela "Partidas com fulano".
@@ -132,6 +141,7 @@ export function App() {
     searchPlayer(query.riotId, query.platform, { queue: query.queue, signal: ctrl.signal })
       .then((result) => {
         setData(result);
+        setDataFor(playerKey(query));
         setRecent(pushRecent({ riotId: result.player.riotId, platform: result.player.platform }));
         document.title = `${result.player.riotId} · noob.gg`;
       })
@@ -225,7 +235,8 @@ export function App() {
 
   // Trocar a fila ou atualizar mantem o perfil na tela; outro jogador
   // mostra o esqueleto inteiro.
-  const shownPlayer = data && query && samePlayer(data.player, query) ? data : null;
+  const shownPlayer =
+    data && query && (dataFor === playerKey(query) || samePlayer(data.player, query)) ? data : null;
   const splash = useHomeSplash();
 
   if (!query) {
