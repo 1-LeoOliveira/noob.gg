@@ -183,16 +183,22 @@ button {
   color: var(--loss);
 }
 
-/* Conteudo que acabou de chegar da API: fade + cross-blur, nos mesmos
-   tempos do "Skeleton loader and reveal" do transitions.dev. */
+/* Conteudo que acabou de chegar da API: sobe um pouco, desfoca e aparece,
+   com os tokens do "Texts reveal" do transitions.dev (12px, 3px de blur,
+   500ms). --i escalona os elementos irmaos; o atraso para no 10o item
+   para uma lista longa nao demorar a aparecer. O "backwards" so segura o
+   estado inicial durante o atraso: depois a animacao solta o elemento e o
+   hover volta a mandar no transform. */
 .reveal {
-  animation: reveal var(--duration-slow) var(--ease-in-out) both;
+  animation: reveal var(--duration-very-slow) var(--ease-smooth-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 10) * 55ms);
 }
 
 @keyframes reveal {
   from {
     opacity: 0;
-    filter: blur(var(--blur-small));
+    transform: translateY(var(--distance-medium));
+    filter: blur(var(--blur-medium));
   }
 }
 
@@ -1249,6 +1255,14 @@ button {
 }
 
 /* ---------------------------------------------------------- Esqueleto */
+
+/* Aqui o esqueleto e usado so pelo pulso, sem o wrapper .t-skel de duas
+   camadas: ele fica no fluxo normal da pagina (o snippet o posiciona em
+   absolute para sobrepor o conteudo, o que cobria a tela inteira). */
+.t-skel-skeleton {
+  position: relative;
+  inset: auto;
+}
 
 .skel-block {
   display: block;
@@ -2612,5 +2626,165 @@ button {
   .home-bg::after {
     background:
       linear-gradient(180deg, color-mix(in srgb, var(--bg) 70%, transparent) 0%, color-mix(in srgb, var(--bg) 84%, transparent) 45%, var(--bg) 96%);
+  }
+}
+
+/* ------------------------------------------- Carregamento e entradas */
+
+/* Cores do shimmer e do loader de pontos na paleta da pagina. */
+:root {
+  --shimmer-base: var(--muted);
+  --shimmer-highlight: var(--ink);
+  --matrix-base: var(--line-strong);
+  --matrix-active: var(--ink);
+}
+
+/* Pontos maiores para a linha de status (o padrao do kit e 2px). */
+.matrix--lg {
+  grid-template-columns: repeat(4, 4px);
+  grid-auto-rows: 4px;
+  gap: 3px;
+}
+
+.t-matrix i {
+  border-radius: 1px;
+}
+
+/* Barra fina embaixo do topo enquanto a pesquisa roda (o topo e sticky,
+   entao serve de referencia para o absolute). */
+.top-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-medium) var(--ease-out);
+}
+
+.top-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 35%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--win) 40%, var(--win) 60%, transparent);
+  animation: top-progress 1.3s var(--ease-in-out) infinite;
+}
+
+.top-progress.is-active {
+  opacity: 1;
+  transition-duration: var(--duration-quick);
+}
+
+@keyframes top-progress {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+/* Botao de pesquisar: troca o texto com o loader enquanto busca. */
+/* Largura fixa so com espaco sobrando, para o botao nao "pular" ao trocar
+   o texto; no celular o campo de texto precisa dessa largura. */
+@media (min-width: 640px) {
+  .search-submit {
+    min-width: 112px;
+  }
+}
+
+.search-submit.is-busy {
+  cursor: progress;
+  --matrix-base: color-mix(in srgb, var(--bg) 35%, transparent);
+  --matrix-active: var(--bg);
+}
+
+.search-submit-label {
+  animation: label-swap var(--duration-fast) var(--ease-in-out) backwards;
+}
+
+@keyframes label-swap {
+  from {
+    opacity: 0;
+    transform: translateY(var(--distance-micro));
+    filter: blur(var(--blur-small));
+  }
+}
+
+/* Embrulho da busca na tela inicial (so para a entrada escalonada). */
+.home-search {
+  width: 100%;
+}
+
+.more[aria-busy="true"] {
+  cursor: progress;
+}
+
+/* Linha "Buscando fulano#tag" acima dos esqueletos. */
+.search-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 28px 0 4px;
+  font-size: 14px;
+  font-weight: 560;
+  animation: reveal var(--duration-slow) var(--ease-smooth-out) backwards;
+}
+
+.feed .search-status {
+  margin: 4px 0 14px;
+}
+
+.loading-view .profile {
+  margin-top: 16px;
+}
+
+/* Esqueletos entram em cascata em vez de aparecerem todos de uma vez. */
+.skel-in {
+  animation: skel-in var(--duration-slow) var(--ease-smooth-out) backwards;
+  animation-delay: calc(var(--i, 0) * 60ms);
+}
+
+@keyframes skel-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--distance-base));
+  }
+}
+
+/* Paineis da lateral e blocos de estatisticas: cascata pela posicao. */
+.side > :nth-child(1) { --i: 1; }
+.side > :nth-child(2) { --i: 2; }
+.side > :nth-child(3) { --i: 3; }
+.side > :nth-child(4) { --i: 4; }
+.side > :nth-child(5) { --i: 5; }
+
+.stats > * {
+  animation: reveal var(--duration-very-slow) var(--ease-smooth-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 8) * 60ms);
+}
+
+.stats > :nth-child(2) { --i: 1; }
+.stats > :nth-child(3) { --i: 2; }
+.stats > :nth-child(4) { --i: 3; }
+.stats > :nth-child(5) { --i: 4; }
+.stats > :nth-child(6) { --i: 5; }
+.stats > :nth-child(7) { --i: 6; }
+.stats > :nth-child(n + 8) { --i: 7; }
+
+@media (prefers-reduced-motion: reduce) {
+  .top-progress::before,
+  .search-submit-label,
+  .search-status,
+  .skel-in,
+  .stats > * {
+    animation: none;
+  }
+  .top-progress {
+    transition: none;
   }
 }

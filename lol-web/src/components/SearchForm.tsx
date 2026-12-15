@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { PLATFORMS } from "../format";
+import { MatrixLoader } from "./Loader";
 
 export interface SearchTarget {
   riotId: string;
@@ -22,11 +23,13 @@ export function SearchForm({
   onSearch,
   large = false,
   autoFocus = false,
+  busy = false,
 }: {
   initial?: SearchTarget;
   onSearch: (t: SearchTarget) => void;
   large?: boolean;
   autoFocus?: boolean;
+  busy?: boolean;
 }) {
   const [text, setText] = useState(initial?.riotId ?? "");
   const [platform, setPlatform] = useState(initial?.platform ?? "br1");
@@ -94,8 +97,15 @@ export function SearchForm({
             if (error) setError(null);
           }}
         />
-        <button className="btn btn--primary search-submit" type="submit">
-          Pesquisar
+        <button
+          className={`btn btn--primary search-submit ${busy ? "is-busy" : ""}`}
+          type="submit"
+          aria-busy={busy}
+        >
+          {busy && <MatrixLoader variant="scan" rounded={false} />}
+          <span key={busy ? "busy" : "idle"} className="search-submit-label">
+            {busy ? "Buscando" : "Pesquisar"}
+          </span>
         </button>
       </div>
       {error && (

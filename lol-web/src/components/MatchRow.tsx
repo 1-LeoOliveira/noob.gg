@@ -114,6 +114,7 @@ export function MatchRow({
   encounters,
   defaultOpen = false,
   highlightPuuid,
+  index,
   onShowShared,
   onPlayerClick,
 }: {
@@ -123,6 +124,8 @@ export function MatchRow({
   defaultOpen?: boolean;
   // Jogador a destacar (na janela "Partidas com fulano").
   highlightPuuid?: string;
+  // Posicao na lista: escalona a entrada suave das linhas.
+  index?: number;
   onShowShared: (t: SharedTarget) => void;
   onPlayerClick: (riotId: string) => void;
 }) {
@@ -143,7 +146,12 @@ export function MatchRow({
     .filter((pl) => pl.puuid !== p.puuid && previousEncounters(encounters, pl.puuid, match.id).length > 0);
 
   return (
-    <li className={`match t-acc match--${outcome}`} data-open={open} data-match-id={match.id}>
+    <li
+      className={`match t-acc reveal match--${outcome}`}
+      style={index === undefined ? undefined : ({ "--i": index } as CSSProperties)}
+      data-open={open}
+      data-match-id={match.id}
+    >
       <button
         className="t-acc-head match-head"
         aria-expanded={open}

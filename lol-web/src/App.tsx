@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { CSSProperties, useCallback, useEffect, useState } from "react";
 import {
   ApiError,
   EncountersResult,
@@ -14,6 +14,7 @@ import { platformLabel } from "./format";
 import { BrandMark, BrandName, HomeBackdrop, RiotNotice, useHomeSplash } from "./components/Brand";
 import { HistoryPanel } from "./components/HistoryPanel";
 import { LiveGamePanel } from "./components/LiveGamePanel";
+import { MatrixLoader, SearchStatus } from "./components/Loader";
 import { MasteryPanel } from "./components/MasteryPanel";
 import { MatchRow } from "./components/MatchRow";
 import { SharedMatchesModal, SharedTarget } from "./components/SharedMatchesModal";
@@ -232,19 +233,25 @@ export function App() {
       <div className="page page--home">
         <HomeBackdrop src={splash.src} />
         <main className="home" id="conteudo">
-          <p className="home-brand">
+          <p className="home-brand reveal" style={stagger(0)}>
             <BrandMark size={34} />
             <BrandName />
           </p>
-          <p className="eyebrow">League of Legends</p>
-          <h1 className="home-title">Histórico de partidas de qualquer jogador</h1>
-          <p className="home-lede">
+          <p className="eyebrow reveal" style={stagger(1)}>
+            League of Legends
+          </p>
+          <h1 className="home-title reveal" style={stagger(2)}>
+            Histórico de partidas de qualquer jogador
+          </h1>
+          <p className="home-lede reveal" style={stagger(3)}>
             Pesquise pelo Riot ID para ver elo, campeões mais jogados e as últimas partidas com os dez
             jogadores. Os dados vêm da API oficial da Riot.
           </p>
-          <SearchForm large autoFocus onSearch={(t) => go({ ...t })} />
+          <div className="home-search reveal" style={stagger(4)}>
+            <SearchForm large autoFocus onSearch={(t) => go({ ...t })} />
+          </div>
           {recent.length > 0 && (
-            <div className="recent">
+            <div className="recent reveal" style={stagger(5)}>
               <p className="panel-label">Pesquisas recentes</p>
               <ul className="recent-list">
                 {recent.map((r) => (
@@ -271,15 +278,16 @@ export function App() {
             <BrandMark />
             <BrandName />
           </button>
-          <SearchForm initial={query} onSearch={(t) => go({ ...t })} />
+          <SearchForm initial={query} busy={loading} onSearch={(t) => go({ ...t })} />
         </div>
+        <span className={`top-progress ${loading ? "is-active" : ""}`} aria-hidden="true" />
       </header>
 
       <main className="wrap" id="conteudo">
         {error && !loading ? (
           <ErrorState error={error} onRetry={() => setRefreshKey((k) => k + 1)} onHome={() => go(null)} />
         ) : !shownPlayer ? (
-          <ProfileSkeleton />
+          <ProfileSkeleton riotId={query.riotId} />
         ) : (
           <>
             <ProfileHeader
@@ -322,7 +330,7 @@ export function App() {
                     onPlayerClick={(riotId) => go({ riotId, platform: query.platform })}
                   />
                 )}
-                <div className="feed-bar">
+                <div className="feed-bar reveal" style={stagger(1)}>
                   <SlidingTabs
                     label="Visão"
                     className="view-tabs"
@@ -343,15 +351,16 @@ export function App() {
                     dd={dd}
                   />
                 ) : loading ? (
-                  <MatchSkeletons />
+                  <MatchSkeletons status="Atualizando partidas" />
                 ) : shownPlayer.matches.length === 0 ? (
                   <p className="empty">Nenhuma partida desta fila entre as mais recentes.</p>
                 ) : (
                   <>
                     <ul className="matches">
-                      {shownPlayer.matches.map((m) => (
+                      {shownPlayer.matches.map((m, i) => (
                         <MatchRow
                           key={m.id}
+                          index={i % PAGE_SIZE}
                           match={m}
                           dd={dd}
                           encounters={enc?.encounters ?? {}}
@@ -361,7 +370,13 @@ export function App() {
                       ))}
                     </ul>
                     {shownPlayer.hasMore && (
-                      <button className="btn btn--ghost more" onClick={loadMore} disabled={loadingMore}>
+                      <button
+                        className="btn btn--ghost more"
+                        onClick={loadMore}
+                        disabled={loadingMore}
+                        aria-busy={loadingMore}
+                      >
+                        {loadingMore && <MatrixLoader variant="scan" rounded={false} />}
                         {loadingMore ? "Carregando partidas" : `Carregar mais ${PAGE_SIZE} partidas`}
                       </button>
                     )}
@@ -410,9 +425,10 @@ function ErrorState({ error, onRetry, onHome }: { error: ApiError; onRetry: () =
 }
 
 // Esqueletos com o pulso do transitions.dev (Skeleton loader).
-function ProfileSkeleton() {
+function ProfileSkeleton({ riotId }: { riotId: string }) {
   return (
-    <div aria-busy="true" aria-label="Carregando perfil">
+    <div className="loading-view" aria-busy="true" aria-label="Carregando perfil">
+      <SearchStatus text={`Buscando ${riotId}`} />
       <div className="profile t-skel-skeleton is-pulsing skel">
         <span className="skel-block" style={{ width: 72, height: 72, borderRadius: 16 }} />
         <span className="skel-block" style={{ width: 220, height: 28 }} />
@@ -433,17 +449,25 @@ function ProfileSkeleton() {
   );
 }
 
-function MatchSkeletons() {
+function MatchSkeletons({ status }: { status?: string }) {
   return (
-    <ul className="matches" aria-busy="true" aria-label="Carregando partidas">
-      {Array.from({ length: 5 }, (_, i) => (
-        <li key={i} className="match match--skeleton t-skel-skeleton is-pulsing">
-          <span className="skel-block" style={{ width: 96, height: 44 }} />
-          <span className="skel-block" style={{ width: 52, height: 52, borderRadius: 999 }} />
-          <span className="skel-block" style={{ width: 110, height: 36 }} />
-          <span className="skel-block skel-wide" style={{ height: 26 }} />
-        </li>
-      ))}
-    </ul>
+    <>
+      {status && <SearchStatus text={status} />}
+      <ul className="matches" aria-busy="true" aria-label="Carregando partidas">
+        {Array.from({ length: 5 }, (_, i) => (
+          <li key={i} className="match match--skeleton t-skel-skeleton is-pulsing skel-in" style={stagger(i)}>
+            <span className="skel-block" style={{ width: 96, height: 44 }} />
+            <span className="skel-block" style={{ width: 52, height: 52, borderRadius: 999 }} />
+            <span className="skel-block" style={{ width: 110, height: 36 }} />
+            <span className="skel-block skel-wide" style={{ height: 26 }} />
+          </li>
+        ))}
+      </ul>
+    </>
   );
+}
+
+// Atraso escalonado da entrada suave (.reveal le --i).
+function stagger(i: number): CSSProperties {
+  return { "--i": i } as CSSProperties;
 }
