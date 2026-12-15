@@ -3,8 +3,6 @@ import {
   ApiError,
   EncountersResult,
   fetchEncounters,
-  fetchLiveGame,
-  LiveGame,
   PAGE_SIZE,
   searchPlayer,
   SearchResult,
@@ -15,6 +13,8 @@ import { BrandLogo, HomeBackdrop, RiotNotice, useHomeSplash } from "./components
 import { HistoryPanel } from "./components/HistoryPanel";
 import { LiveGamePanel } from "./components/LiveGamePanel";
 import { MatrixLoader, SearchStatus } from "./components/Loader";
+import { Toast, ToastData } from "./components/Toast";
+import { showSystemNotification, useLiveWatch } from "./useLiveWatch";
 import { MasteryPanel } from "./components/MasteryPanel";
 import { MatchRow } from "./components/MatchRow";
 import { SharedMatchesModal, SharedTarget } from "./components/SharedMatchesModal";
@@ -143,7 +143,6 @@ export function App() {
         setData(result);
         setDataFor(playerKey(query));
         setRecent(pushRecent({ riotId: result.player.riotId, platform: result.player.platform }));
-        document.title = `${result.player.riotId} · noob.gg`;
       })
       .catch((err) => {
         if ((err as Error).name === "AbortError") return;
@@ -180,37 +179,58 @@ export function App() {
   // Trocou de jogador: a janela de partidas em comum deixa de fazer sentido.
   useEffect(() => setShared(null), [encPuuid]);
 
-  // Partida ao vivo: verifica ao abrir o perfil, no "Atualizar" e no botao do
-  // painel. Os 10 jogadores sao cruzados com o historico salvo ("ja jogou com").
+  // Partida ao vivo: verifica ao abrir o perfil, no "Atualizar", no botao do
+  // painel e sozinho enquanto o perfil fica aberto. Os 10 jogadores sao
+  // cruzados com o historico salvo ("ja jogou com").
   const encPlatform = data?.player.platform;
-  const [live, setLive] = useState<{ puuid: string; game: LiveGame | null; enc: EncountersResult | null } | null>(null);
-  const [liveChecking, setLiveChecking] = useState(false);
-  const [liveVersion, setLiveVersion] = useState(0);
+  const liveWatch = useLiveWatch(encPuuid, encPlatform, refreshKey);
+  const liveGame = liveWatch.game;
+  const [toast, setToast] = useState<ToastData | null>(null);
+  const showToast = useCallback((t: Omit<ToastData, "id">) => setToast({ ...t, id: Date.now() }), []);
+  const shownRiotId = data?.player.riotId;
 
+  // O jogador entrou ou saiu de partida com o perfil aberto: avisa.
   useEffect(() => {
-    if (!encPuuid || !encPlatform) return;
-    const ctrl = new AbortController();
-    setLiveChecking(true);
-    fetchLiveGame(encPuuid, encPlatform, ctrl.signal)
-      .then(async ({ game }) => {
-        let liveEnc: EncountersResult | null = null;
-        if (game) {
-          const others = game.teams.flatMap((t) => t.participants.map((p) => p.puuid)).filter(Boolean) as string[];
-          liveEnc = await fetchEncounters(encPuuid, others, ctrl.signal).catch(() => null);
-        }
-        setLive({ puuid: encPuuid, game, enc: liveEnc });
-      })
-      .catch(() => {
-        // Sem partida ao vivo nao e erro para quem esta vendo o perfil.
-        if (!ctrl.signal.aborted) setLive({ puuid: encPuuid, game: null, enc: null });
-      })
-      .finally(() => {
-        if (!ctrl.signal.aborted) setLiveChecking(false);
+    const ev = liveWatch.event;
+    if (!ev || !shownRiotId) return;
+    if (ev.kind === "started") {
+      const title = `${shownRiotId} entrou em partida`;
+      showToast({
+        tone: "live",
+        title,
+        body: ev.game.queueName,
+        action: {
+          label: "Ver partida",
+          onClick: () => document.getElementById("ao-vivo")?.scrollIntoView({ behavior: "smooth", block: "start" }),
+        },
       });
-    return () => ctrl.abort();
-  }, [encPuuid, encPlatform, refreshKey, liveVersion]);
+      showSystemNotification(title, `${ev.game.queueName} · veja os dois times no noob.gg`);
+    } else {
+      showToast({
+        title: `A partida de ${shownRiotId} terminou`,
+        body: "O resultado chega à Riot em alguns minutos.",
+        action: { label: "Atualizar partidas", onClick: () => setRefreshKey((k) => k + 1) },
+      });
+      showSystemNotification(`A partida de ${shownRiotId} terminou`, "Abra o noob.gg para ver o resultado.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveWatch.event]);
 
-  const liveGame = live && live.puuid === encPuuid ? live.game : null;
+  // Aba do navegador mostra quando o jogador esta em partida.
+  useEffect(() => {
+    if (!shownRiotId) return;
+    document.title = liveGame ? `● Em partida · ${shownRiotId} · noob.gg` : `${shownRiotId} · noob.gg`;
+  }, [liveGame, shownRiotId]);
+
+  async function toggleNotify() {
+    const problem = await liveWatch.toggleNotify();
+    if (problem) showToast({ title: "Não foi possível ligar o aviso", body: problem });
+    else if (!liveWatch.notify)
+      showToast({
+        title: "Aviso ligado",
+        body: "Com esta aba aberta, o navegador avisa quando o jogador entrar em partida.",
+      });
+  }
 
   async function loadMore() {
     if (!query || !data) return;
@@ -305,12 +325,31 @@ export function App() {
               refreshing={loading}
               onRefresh={() => setRefreshKey((k) => k + 1)}
               live={
-                liveGame && (
-                  <a className="live-pill" href="#ao-vivo">
-                    <span className="live-dot" aria-hidden="true" />
-                    Em partida agora
-                  </a>
-                )
+                <>
+                  {liveGame && (
+                    <a className="live-pill" href="#ao-vivo">
+                      <span className="live-dot" aria-hidden="true" />
+                      Em partida agora
+                    </a>
+                  )}
+                  {liveWatch.notifySupported && (
+                    <button
+                      className={`btn btn--ghost notify-toggle ${liveWatch.notify ? "is-on" : ""}`}
+                      onClick={toggleNotify}
+                      aria-pressed={liveWatch.notify}
+                      title={
+                        liveWatch.notify
+                          ? "Desligar o aviso do navegador"
+                          : "Receber um aviso do navegador quando este jogador entrar em partida"
+                      }
+                    >
+                      <svg viewBox="0 0 16 16" aria-hidden="true">
+                        <path d="M4 11.5V7a4 4 0 0 1 8 0v4.5l1 1H3l1-1zM6.5 14a1.5 1.5 0 0 0 3 0" />
+                      </svg>
+                      {liveWatch.notify ? "Avisando" : "Avisar"}
+                    </button>
+                  )}
+                </>
               }
             />
             <div className="layout">
@@ -333,9 +372,9 @@ export function App() {
                     game={liveGame}
                     puuid={shownPlayer.player.puuid}
                     dd={dd}
-                    encounters={live?.enc?.encounters ?? {}}
-                    checking={liveChecking}
-                    onRefresh={() => setLiveVersion((v) => v + 1)}
+                    encounters={liveWatch.enc?.encounters ?? {}}
+                    checking={liveWatch.checking}
+                    onRefresh={liveWatch.recheck}
                     onPlayerClick={(riotId) => go({ riotId, platform: query.platform })}
                   />
                 )}
@@ -407,6 +446,7 @@ export function App() {
           onPlayerClick={(riotId) => go({ riotId, platform: query.platform })}
         />
       )}
+      <Toast key={toast?.id ?? 0} toast={toast} onDone={() => setToast(null)} />
     </div>
   );
 }
