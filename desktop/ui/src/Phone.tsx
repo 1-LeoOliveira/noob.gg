@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { champIcon, champName, DDragon, runeIcon, spellIcon, useDDragon } from "./ddragon";
+import { champIcon, champName, DDragon, useDDragon } from "./ddragon";
+import { Loadout } from "./Loadout";
 import { ChampSelect, readToken, State, useRemote } from "./remote";
 import { ReadyCheckScreen } from "./ReadyCheck";
 import { Icon, Logo, POSITION_LABEL, Toggle, useNow } from "./ui";
@@ -191,8 +192,8 @@ function ChampSelectScreen({ dd, cs, call }: { dd: DDragon | null; cs: ChampSele
 
       {action && !cs.pickLocked && <ChampionPicker dd={dd} cs={cs} call={call} />}
 
-      {myChampion > 0 && (cs.pickLocked || cs.phase === "FINALIZATION") && (
-        <Loadout dd={dd} cs={cs} championId={myChampion} call={call} />
+      {dd && myChampion > 0 && (cs.pickLocked || cs.phase === "FINALIZATION") && (
+        <Loadout dd={dd} cs={cs} championId={myChampion} name={champName(dd, myChampion)} call={call} />
       )}
     </>
   );
@@ -243,6 +244,8 @@ function ChampionPicker({ dd, cs, call }: { dd: DDragon | null; cs: ChampSelect;
     call<{ pick: number[]; ban: number[] }>("champions").then(setLists, () => setLists({ pick: [], ban: [] }));
   }, [call, action.type, action.inProgress, cs.phase]);
   useEffect(() => setChosen(action.championId), [action.championId, action.id]);
+  // Do ban para a escolha a busca recomeca vazia.
+  useEffect(() => setQuery(""), [action.id]);
 
   const taken = useMemo(
     () =>
@@ -257,9 +260,11 @@ function ChampionPicker({ dd, cs, call }: { dd: DDragon | null; cs: ChampSelect;
   const ids = useMemo(() => {
     if (!dd || !lists) return [];
     const q = normalize(query.trim());
-    // Lista vazia do cliente: no ban, qualquer campeao pode ser banido.
+    // No ban vale qualquer campeao: a lista do cliente chega vazia ou quase
+    // vazia antes e durante os bans, entao so e usada quando vem completa.
     const all = [...dd.champions.keys()];
-    const source = action.type === "ban" ? (lists.ban.length ? lists.ban : all) : lists.pick.length ? lists.pick : all;
+    const source =
+      action.type === "ban" ? (lists.ban.length >= 50 ? lists.ban : all) : lists.pick.length ? lists.pick : all;
     return source
       .filter((id) => id > 0 && dd.champions.has(id) && !taken.has(id))
       .filter((id) => !q || normalize(champName(dd, id)).includes(q))
@@ -319,107 +324,6 @@ function ChampionPicker({ dd, cs, call }: { dd: DDragon | null; cs: ChampSelect;
               : "Escolha um campeão"}
         </button>
       </div>
-    </section>
-  );
-}
-
-// ------------------------------------------------------ Runas e feiticos
-
-interface Suggestion {
-  games: number;
-  position: string | null;
-  runePage: {
-    key: { primaryStyleId: number; secondaryStyleId: number; runes: number[]; shards: number[] };
-    games: number;
-    wins: number;
-  } | null;
-  spells: { key: number[]; games: number; wins: number } | null;
-}
-
-const FLASH = 4;
-
-// Mantem o Flash na tecla em que o jogador ja usa.
-export function orderSpells(suggested: number[], current: [number, number]): [number, number] {
-  const [a, b] = suggested;
-  if (current[1] === FLASH && a === FLASH) return [b, a];
-  if (current[0] === FLASH && b === FLASH) return [b, a];
-  return [a, b];
-}
-
-function Loadout({ dd, cs, championId, call }: { dd: DDragon | null; cs: ChampSelect; championId: number; call: Call }) {
-  const [s, setS] = useState<Suggestion | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const name = champName(dd, championId);
-
-  useEffect(() => {
-    setS(null);
-    call<Suggestion>("suggestion", { championId, position: cs.position ?? "" }).then(setS, (e: Error) =>
-      setError(e.message)
-    );
-  }, [call, championId, cs.position]);
-
-  const applyRunes = () => {
-    if (!s?.runePage) return;
-    setError(null);
-    setMsg(null);
-    setBusy(true);
-    call<{ replaced: string | null } | null>("applyRunes", { name, page: s.runePage.key })
-      .then((r) =>
-        setMsg(
-          r?.replaced
-            ? `Runas aplicadas na página "${r.replaced}" (o cliente não tinha espaço para outra).`
-            : "Runas aplicadas."
-        )
-      )
-      .catch((e: Error) => setError(e.message))
-      .finally(() => setBusy(false));
-  };
-  const applySpells = () => {
-    if (!s?.spells) return;
-    const [spell1Id, spell2Id] = orderSpells(s.spells.key, cs.spells);
-    setError(null);
-    call("setSpells", { spell1Id, spell2Id })
-      .then(() => setMsg("Feitiços aplicados."))
-      .catch((e: Error) => setError(e.message));
-  };
-  const pct = (t: { games: number; wins: number }) => `${Math.round((t.wins / Math.max(t.games, 1)) * 100)}% vitórias`;
-
-  return (
-    <section className="card loadout">
-      <h2>Build dos Desafiantes</h2>
-      {!s && !error && <p className="muted small">Buscando no noob.gg…</p>}
-      {s && s.games === 0 && <p className="muted small">Ainda sem partidas de Desafiantes com {name}.</p>}
-      {s?.runePage && dd && (
-        <div className="loadout-row">
-          <div className="runes">
-            <Icon src={runeIcon(dd, s.runePage.key.runes[0])} size={40} />
-            {s.runePage.key.runes.slice(1).map((r, i) => (
-              <Icon key={i} src={runeIcon(dd, r)} size={i < 3 ? 26 : 22} className={i >= 3 ? "is-secondary" : ""} />
-            ))}
-          </div>
-          <span className="muted small">{pct(s.runePage)} · {s.runePage.games} partidas</span>
-          <button className="btn btn--primary" onClick={applyRunes} disabled={busy}>
-            {busy ? "Aplicando…" : "Aplicar runas"}
-          </button>
-        </div>
-      )}
-      {s?.spells && dd && (
-        <div className="loadout-row">
-          <div className="runes">
-            {orderSpells(s.spells.key, cs.spells).map((id) => (
-              <Icon key={id} src={spellIcon(dd, id)} size={34} title={dd.spells.get(id)?.name} />
-            ))}
-          </div>
-          <span className="muted small">{pct(s.spells)}</span>
-          <button className="btn btn--ghost" onClick={applySpells}>
-            Aplicar feitiços
-          </button>
-        </div>
-      )}
-      {msg && <p className="ok small">{msg}</p>}
-      {error && <p className="error">{error}</p>}
     </section>
   );
 }

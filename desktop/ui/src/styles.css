@@ -482,6 +482,216 @@ h2 {
   opacity: 0.8;
 }
 
+.runes .is-shard {
+  border-radius: 999px;
+  background: var(--bg);
+}
+
+.runes-gap {
+  width: 4px;
+}
+
+.center-text {
+  text-align: center;
+}
+
+.btn-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+}
+
+/* Opcoes dos Desafiantes (runas e feiticos) */
+.opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.opt {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    border-color 150ms var(--ease),
+    background-color 150ms var(--ease);
+}
+
+.opt > span {
+  display: grid;
+  line-height: 1.15;
+  text-align: left;
+}
+
+.opt .muted {
+  font-size: 11px;
+}
+
+.opt .icon {
+  border-radius: 999px;
+  background: transparent;
+}
+
+.opt.is-on {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.opt.is-static {
+  cursor: default;
+}
+
+/* Editor de runas */
+.rune-editor {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.rune-editor .eyebrow {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.rune-editor .eyebrow:first-child {
+  margin-top: 0;
+}
+
+.style-tabs,
+.rune-row {
+  display: flex;
+  justify-content: space-around;
+  gap: 4px;
+}
+
+.style-tabs {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.rune-btn {
+  display: grid;
+  min-width: 44px;
+  min-height: 44px;
+  place-items: center;
+  padding: 2px;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: none;
+  cursor: pointer;
+  transition:
+    border-color 150ms var(--ease),
+    transform 150ms var(--ease);
+}
+
+.rune-btn .icon {
+  border-radius: 999px;
+  background: transparent;
+  filter: grayscale(1);
+  opacity: 0.45;
+  transition:
+    filter 150ms var(--ease),
+    opacity 150ms var(--ease);
+}
+
+.rune-btn:active {
+  transform: scale(0.94);
+}
+
+.rune-btn.is-on {
+  border-color: var(--accent);
+}
+
+.rune-btn.is-on .icon {
+  filter: none;
+  opacity: 1;
+}
+
+.rune-row.is-shards .rune-btn {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+/* Feiticos */
+.spell-slots {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.spell-slot {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px 6px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms var(--ease);
+}
+
+.spell-slot > span {
+  display: grid;
+  min-width: 0;
+}
+
+.spell-slot .small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spell-slot .icon {
+  border-radius: 8px;
+}
+
+.spell-slot.is-on {
+  border-color: var(--accent);
+}
+
+.spell-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(70px, 1fr));
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.spell-grid .icon {
+  border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opt,
+  .rune-btn,
+  .rune-btn .icon,
+  .spell-slot {
+    transition: none;
+  }
+}
+
 .warn {
   display: grid;
   gap: 8px;

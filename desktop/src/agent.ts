@@ -381,6 +381,9 @@ export class Agent extends EventEmitter {
       position: b.position,
       runePage: b.runePages[0] ?? null,
       spells: b.spells[0] ?? null,
+      // As opcoes mais usadas, para o jogador escolher outra.
+      runePages: b.runePages.slice(0, 3),
+      spellSets: b.spells.slice(0, 3),
     };
     this.suggestions.set(key, { at: Date.now(), data });
     return data;
