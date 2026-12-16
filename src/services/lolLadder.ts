@@ -252,3 +252,154 @@ export async function getLadder(
     retryInMs: pendingNames > 0 ? retryInMs : 0,
   };
 }
+
+// ------------------------------------------------- Quem esta em partida
+
+// A Riot nao tem uma lista de quem esta jogando: e uma chamada por jogador
+// (Spectator-V5). Entao a conferencia anda aos poucos, com uma fatia pequena
+// da chave, e fica salva (LolLiveStatus). Uma partida achada traz os dez
+// jogadores, e os outros Desafiantes dela ja saem marcados sem custo.
+
+// Conferido ha menos que isso: nao confere de novo.
+const LIVE_TTL_MS = 3 * 60_000;
+// Partida comecou ha menos que isso: segue em andamento sem conferir.
+const LIVE_MIN_GAME_MS = 15 * 60_000;
+// "Em partida" mais antigo que isso deixa de aparecer.
+const LIVE_SHOW_MS = 10 * 60_000;
+// Menor que a fatia dos nomes: so usa a chave quando ela esta folgada.
+const LIVE_SHARE = 0.3;
+const LIVE_BATCH = 10;
+const LIVE_PER_CALL = 40;
+const LIVE_BUDGET_MS = 2_500;
+const LIVE_REFRESH_MS = 60_000;
+
+interface LiveRow {
+  gameId: string | null;
+  gameStartAt: Date | null;
+  checkedAt: Date;
+}
+
+export interface LadderLiveResult {
+  platform: string;
+  queue: LadderQueue;
+  // Jogadores do ranking em partida agora; gameStartAt null enquanto carrega.
+  live: { puuid: string; gameStartAt: string | null }[];
+  // Quantos ainda esperam conferencia; o site pede de novo depois de retryInMs.
+  pending: number;
+  retryInMs: number;
+}
+
+function liveDueAt(row: LiveRow | undefined): number {
+  if (!row) return -1;
+  const due = row.checkedAt.getTime() + LIVE_TTL_MS;
+  if (row.gameId && row.gameStartAt) return Math.max(due, row.gameStartAt.getTime() + LIVE_MIN_GAME_MS);
+  return due;
+}
+
+export async function getLadderLive(
+  rawPlatform: string,
+  rawQueue: string,
+  opts: { client?: RiotClient; now?: () => number } = {}
+): Promise<LadderLiveResult> {
+  const platform = rawPlatform.trim().toLowerCase();
+  if (!isValidPlatform(platform)) throw new InvalidPlatformError(rawPlatform);
+  if (!isLadderQueue(rawQueue)) throw new InvalidQueueError(rawQueue);
+  const queue = rawQueue;
+  const now = opts.now ?? Date.now;
+  const client = opts.client ?? getRiotClient();
+  const began = now();
+
+  const { entries } = await loadLadder(client, platform, queue, began);
+  const puuids = entries.map((e) => e.puuid);
+  const inLadder = new Set(puuids);
+
+  const status = new Map<string, LiveRow>();
+  const saved = await prisma.lolLiveStatus.findMany({ where: { puuid: { in: puuids } } });
+  saved.forEach((r) => status.set(r.puuid, r));
+
+  // Nunca conferidos primeiro (na ordem do ranking), depois os mais antigos.
+  const due = puuids
+    .filter((p) => liveDueAt(status.get(p)) <= began)
+    .sort((a, b) => liveDueAt(status.get(a)) - liveDueAt(status.get(b)));
+
+  const found = new Map<string, { gameId: string | null; gameStartAt: Date | null }>();
+  const from = now();
+  let checked = 0;
+  let i = 0;
+  let retryInMs = 0;
+  while (i < due.length && checked < LIVE_PER_CALL && now() - from < LIVE_BUDGET_MS) {
+    const { free, waitMs } = client.limiterCapacity(LIVE_SHARE);
+    const room = Math.min(free, LIVE_BATCH, LIVE_PER_CALL - checked);
+    if (room < 1) {
+      retryInMs = Math.max(waitMs, 5_000);
+      break;
+    }
+    const batch: string[] = [];
+    while (batch.length < room && i < due.length) {
+      const p = due[i++];
+      if (!found.has(p)) batch.push(p);
+    }
+    if (batch.length === 0) break;
+    checked += batch.length;
+
+    const results = await Promise.allSettled(
+      batch.map((p) => client.getActiveGame(platform, p, { noRetry: true }))
+    );
+    let limited = false;
+    results.forEach((r, k) => {
+      if (r.status === "rejected") {
+        if (r.reason instanceof RiotRateLimitError) limited = true;
+        else
+          log.warn("Falha ao conferir a partida de um jogador do ranking", {
+            platform,
+            error: r.reason instanceof Error ? r.reason.message : String(r.reason),
+          });
+        return;
+      }
+      const game = r.value;
+      if (!game) {
+        if (!found.has(batch[k])) found.set(batch[k], { gameId: null, gameStartAt: null });
+        return;
+      }
+      const info = {
+        gameId: String(game.gameId),
+        gameStartAt: game.gameStartTime > 0 ? new Date(game.gameStartTime) : null,
+      };
+      found.set(batch[k], info);
+      for (const part of game.participants ?? []) {
+        if (part.puuid && inLadder.has(part.puuid)) found.set(part.puuid, info);
+      }
+    });
+    if (limited) {
+      retryInMs = 10_000;
+      break;
+    }
+  }
+
+  if (found.size > 0) {
+    const at = new Date(now());
+    const ids = [...found.keys()];
+    const rows = ids.map((puuid) => ({ puuid, ...found.get(puuid)!, checkedAt: at }));
+    await prisma.$transaction([
+      prisma.lolLiveStatus.deleteMany({ where: { puuid: { in: ids } } }),
+      prisma.lolLiveStatus.createMany({ data: rows }),
+    ]);
+    rows.forEach((r) => status.set(r.puuid, r));
+  }
+
+  const end = now();
+  const pending = puuids.filter((p) => liveDueAt(status.get(p)) <= end).length;
+  const live = puuids
+    .map((puuid) => ({ puuid, row: status.get(puuid) }))
+    // Some se passou do prazo de conferir e ninguem conferiu de novo.
+    .filter(({ row }) => row?.gameId && end - liveDueAt(row) < LIVE_SHOW_MS - LIVE_TTL_MS)
+    .map(({ puuid, row }) => ({ puuid, gameStartAt: row!.gameStartAt?.toISOString() ?? null }));
+
+  return {
+    platform,
+    queue,
+    live,
+    pending,
+    retryInMs: pending > 0 ? Math.max(retryInMs, 3_000) : LIVE_REFRESH_MS,
+  };
+}

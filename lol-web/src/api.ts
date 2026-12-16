@@ -340,6 +340,29 @@ export async function fetchLadder(platform: string, queue: LadderQueue, signal?:
   return body as LadderResult;
 }
 
+export interface LadderLiveResult {
+  platform: string;
+  queue: LadderQueue;
+  // Jogadores do ranking em partida agora (gameStartAt null enquanto carrega).
+  live: { puuid: string; gameStartAt: string | null }[];
+  // Ainda sem conferir: pedir de novo depois de retryInMs.
+  pending: number;
+  retryInMs: number;
+}
+
+export async function fetchLadderLive(platform: string, queue: LadderQueue, signal?: AbortSignal) {
+  let res: Response;
+  try {
+    res = await fetch(`/api/lol/ladder/${encodeURIComponent(platform)}/live?queue=${queue}`, { signal });
+  } catch (err) {
+    if ((err as Error).name === "AbortError") throw err;
+    throw new ApiError("Não foi possível falar com a API.", 0);
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(body?.error ?? `Erro ${res.status}`, res.status);
+  return body as LadderLiveResult;
+}
+
 // -------------------------------------------------------------- Builds
 
 export interface BuildsOverview {

@@ -3103,6 +3103,44 @@ button {
   vertical-align: 1px;
 }
 
+.ranking-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+  padding: 1px 8px 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--ally) 35%, transparent);
+  border-radius: 999px;
+  color: var(--ally);
+  font-size: 11px;
+  font-weight: 620;
+  vertical-align: 1px;
+  animation: ranking-live-in var(--duration-fast) var(--ease-smooth-out);
+}
+
+/* No celular o nome corta com reticencias: a flag vira so o ponto, ao lado da posicao. */
+.ranking-pos-live {
+  display: none;
+}
+
+.ranking-live .live-dot {
+  width: 6px;
+  height: 6px;
+}
+
+@keyframes ranking-live-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ranking-live {
+    animation: none;
+  }
+}
+
 .ranking-lp {
   font-weight: 650;
 }
@@ -3227,8 +3265,16 @@ button {
   .ranking-pos {
     width: 40px;
   }
-  .ranking-streak {
+  .ranking-streak,
+  .ranking-live {
     display: none;
+  }
+  .ranking-pos-live {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-left: 6px;
+    vertical-align: 2px;
   }
 }
 

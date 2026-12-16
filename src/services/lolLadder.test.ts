@@ -6,7 +6,22 @@ const db = vi.hoisted(() => {
   const ladders = new Map<string, { id: string; entries: unknown; fetchedAt: Date }>();
   const names = new Map<string, { puuid: string; gameName: string; tagLine: string; updatedAt: Date }>();
   const participants: { puuid: string; gameName: string | null; tagLine: string | null }[] = [];
+  type Live = { puuid: string; gameId: string | null; gameStartAt: Date | null; checkedAt: Date };
+  const live = new Map<string, Live>();
   const prisma = {
+    $transaction: async (ops: Promise<unknown>[]) => Promise.all(ops),
+    lolLiveStatus: {
+      findMany: async ({ where }: { where: { puuid: { in: string[] } } }) =>
+        where.puuid.in.filter((p) => live.has(p)).map((p) => live.get(p)),
+      deleteMany: async ({ where }: { where: { puuid: { in: string[] } } }) => {
+        where.puuid.in.forEach((p) => live.delete(p));
+        return { count: where.puuid.in.length };
+      },
+      createMany: async ({ data }: { data: Live[] }) => {
+        data.forEach((d) => live.set(d.puuid, d));
+        return { count: data.length };
+      },
+    },
     lolLadder: {
       findUnique: async ({ where }: { where: { id: string } }) => ladders.get(where.id) ?? null,
       upsert: async ({ where, create }: { where: { id: string }; create: { entries: unknown; fetchedAt: Date } }) => {
@@ -33,12 +48,12 @@ const db = vi.hoisted(() => {
         participants.filter((p) => where.puuid.in.includes(p.puuid) && p.gameName && p.tagLine),
     },
   };
-  return { ladders, names, participants, prisma };
+  return { ladders, names, participants, live, prisma };
 });
 
 vi.mock("../db", () => ({ prisma: db.prisma }));
 
-import { getLadder, InvalidQueueError, LADDER_SIZE, rankEntries } from "./lolLadder";
+import { getLadder, getLadderLive, InvalidQueueError, LADDER_SIZE, rankEntries } from "./lolLadder";
 import { InvalidPlatformError } from "./lolService";
 import { RiotClient, RiotNotFoundError, RiotRateLimitError } from "../riot/riotClient";
 
@@ -60,9 +75,12 @@ function fakeClient(
     missingAccounts?: string[];
     rateLimitLeague?: boolean;
     rateLimitAccounts?: boolean;
+    // Partidas em andamento: cada uma com os puuids dos jogadores.
+    games?: string[][];
+    rateLimitLive?: boolean;
   } = {}
 ) {
-  const calls = { league: 0, accounts: [] as string[], shares: [] as number[] };
+  const calls = { league: 0, accounts: [] as string[], shares: [] as number[], live: [] as string[] };
   let free = opts.free ?? 100;
   const client = {
     limiterCapacity: (share: number) => {
@@ -81,6 +99,19 @@ function fakeClient(
       if (opts.missingAccounts?.includes(puuid)) throw new RiotNotFoundError("Conta");
       return { puuid, gameName: `Nome ${puuid}`, tagLine: "BR1" };
     },
+    getActiveGame: async (_platform: string, puuid: string) => {
+      calls.live.push(puuid);
+      free--;
+      if (opts.rateLimitLive) throw new RiotRateLimitError();
+      const idx = (opts.games ?? []).findIndex((g) => g.includes(puuid));
+      if (idx < 0) return null;
+      return {
+        gameId: 1000 + idx,
+        gameStartTime: 1_000_000,
+        gameLength: 0,
+        participants: [...opts.games![idx], "outsider"].map((p) => ({ puuid: p })),
+      };
+    },
   };
   return { client: client as unknown as RiotClient, calls };
 }
@@ -89,6 +120,7 @@ beforeEach(() => {
   db.ladders.clear();
   db.names.clear();
   db.participants.length = 0;
+  db.live.clear();
 });
 
 describe("rankEntries", () => {
@@ -198,5 +230,68 @@ describe("getLadder", () => {
     await expect(
       getLadder("br1", "RANKED_FLEX_SR", { client: limited.client, now: () => t })
     ).rejects.toBeInstanceOf(RiotRateLimitError);
+  });
+});
+
+describe("getLadderLive", () => {
+  const T = 1_000_000;
+
+  it("marks every ladder player found in a game, paying one call per game", async () => {
+    // Um no primeiro lote de conferencia e outro no segundo.
+    const order = rankEntries(league(15)).map((e) => e.puuid);
+    const pair = [order[0], order[12]];
+    const { client, calls } = fakeClient({ size: 15, games: [pair] });
+    const result = await getLadderLive("br1", "RANKED_SOLO_5x5", { client, now: () => T });
+    expect(result.live.map((l) => l.puuid)).toEqual(pair);
+    expect(result.live[0].gameStartAt).toBe(new Date(1_000_000).toISOString());
+    // Quem saiu marcado pela partida de outro nao custa chamada.
+    expect(calls.live).toHaveLength(14);
+    expect(calls.live).not.toContain(order[12]);
+    expect(db.live.has("outsider")).toBe(false);
+    expect(result.pending).toBe(0);
+    expect(result.retryInMs).toBe(60_000);
+  });
+
+  it("uses a small share of the key and checks the top of the ladder first", async () => {
+    const { client, calls } = fakeClient({ size: 30, free: 8 });
+    const result = await getLadderLive("br1", "RANKED_SOLO_5x5", { client, now: () => T });
+    expect(calls.shares.every((s) => s === 0.3)).toBe(true);
+    expect(calls.live).toHaveLength(8);
+    const top8 = (await getLadder("br1", "RANKED_SOLO_5x5", { client, now: () => T })).entries
+      .slice(0, 8)
+      .map((e) => e.puuid);
+    expect(calls.live).toEqual(top8);
+    expect(result.pending).toBe(22);
+    expect(result.retryInMs).toBeGreaterThanOrEqual(3_000);
+  });
+
+  it("does not check again until the saved answer is old", async () => {
+    let t = T;
+    const first = fakeClient({ size: 4, games: [["p2"]] });
+    await getLadderLive("br1", "RANKED_SOLO_5x5", { client: first.client, now: () => t });
+    t += 60_000;
+    const again = fakeClient({ size: 4 });
+    const result = await getLadderLive("br1", "RANKED_SOLO_5x5", { client: again.client, now: () => t });
+    expect(again.calls.live).toHaveLength(0);
+    expect(result.live.map((l) => l.puuid)).toEqual(["p2"]);
+  });
+
+  it("drops the flag once the game is over", async () => {
+    let t = T;
+    const first = fakeClient({ size: 3, games: [["p0"]] });
+    await getLadderLive("br1", "RANKED_SOLO_5x5", { client: first.client, now: () => t });
+    t += 20 * 60_000;
+    const later = fakeClient({ size: 3 });
+    const result = await getLadderLive("br1", "RANKED_SOLO_5x5", { client: later.client, now: () => t });
+    expect(later.calls.live).toContain("p0");
+    expect(result.live).toEqual([]);
+  });
+
+  it("stops on a rate limit and keeps the players pending", async () => {
+    const { client } = fakeClient({ size: 5, rateLimitLive: true });
+    const result = await getLadderLive("br1", "RANKED_SOLO_5x5", { client, now: () => T });
+    expect(result.pending).toBe(5);
+    expect(result.retryInMs).toBe(10_000);
+    expect(result.live).toEqual([]);
   });
 });

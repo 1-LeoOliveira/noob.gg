@@ -16,7 +16,7 @@ import { isCloudDeployment } from "../utils/runtime";
 import { getEncounters, isValidPuuid } from "../services/lolEncounters";
 import { getPlayerStats } from "../services/lolStats";
 import { getScan, MAX_SCAN_DEPTH, scanStep, startScan } from "../services/lolScan";
-import { getLadder, InvalidQueueError } from "../services/lolLadder";
+import { getLadder, getLadderLive, InvalidQueueError } from "../services/lolLadder";
 import { getBuildsOverview, getChampionBuilds } from "../services/lolBuilds";
 import { getPatchNotes } from "../services/lolPatchNotes";
 import { log } from "../utils/logger";
@@ -200,6 +200,22 @@ lolRouter.get(
     const queue = typeof req.query.queue === "string" ? req.query.queue : "RANKED_SOLO_5x5";
     try {
       res.json(await getLadder(req.params.platform, queue));
+    } catch (err) {
+      handleRiotError(err, res);
+    }
+  })
+);
+
+// GET /api/lol/ladder/br1/live?queue=RANKED_SOLO_5x5
+// Quem do ranking esta em partida agora. Conferido aos poucos: o site pede de
+// novo depois de retryInMs (rapido enquanto pending > 0, senao a cada minuto).
+lolRouter.get(
+  "/ladder/:platform/live",
+  searchAuth,
+  asyncHandler(async (req, res) => {
+    const queue = typeof req.query.queue === "string" ? req.query.queue : "RANKED_SOLO_5x5";
+    try {
+      res.json(await getLadderLive(req.params.platform, queue));
     } catch (err) {
       handleRiotError(err, res);
     }

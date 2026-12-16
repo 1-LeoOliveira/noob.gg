@@ -1,5 +1,5 @@
 import { CSSProperties, useEffect, useMemo, useState } from "react";
-import { ApiError, fetchLadder, LadderQueue, LadderResult } from "../api";
+import { ApiError, fetchLadder, fetchLadderLive, LadderQueue, LadderResult } from "../api";
 import { percent, platformLabel, PLATFORMS, timeAgo } from "../format";
 import { MatrixLoader } from "./Loader";
 import { SlidingTabs } from "./QueueTabs";
@@ -15,6 +15,12 @@ const SKELETON_ROWS = 12;
 
 function stagger(i: number) {
   return { "--i": i } as CSSProperties;
+}
+
+function liveTitle(gameStartAt: string | null) {
+  if (!gameStartAt) return "Em partida agora (carregando)";
+  const min = Math.max(0, Math.floor((Date.now() - new Date(gameStartAt).getTime()) / 60_000));
+  return min < 1 ? "Em partida agora (começou agora)" : `Em partida há ${min} min`;
 }
 
 function profileHref(riotId: string, platform: string) {
@@ -43,6 +49,10 @@ export function RankingPage({
   const [filter, setFilter] = useState("");
 
   const data = state?.key === key ? state.data : null;
+  // Quem esta em partida: puuid -> inicio da partida.
+  const [liveState, setLiveState] = useState<{ key: string; live: Map<string, string | null> } | null>(null);
+  const live = liveState?.key === key ? liveState.live : null;
+  const hasData = data !== null;
 
   useEffect(() => {
     document.title = `Desafiantes ${platformLabel(platform)} · ${queueInfo.label} · noob.gg`;
@@ -76,6 +86,36 @@ export function RankingPage({
       window.clearTimeout(timer);
     };
   }, [key, attempt]);
+
+  // Partidas ao vivo: comeca depois da lista (que traz a liga) e segue pedindo
+  // enquanto a pagina estiver aberta e visivel.
+  useEffect(() => {
+    if (!hasData) return;
+    const ctrl = new AbortController();
+    let timer = 0;
+    const schedule = (ms: number) => {
+      timer = window.setTimeout(function next() {
+        if (document.visibilityState === "visible") load();
+        else timer = window.setTimeout(next, 5_000);
+      }, ms);
+    };
+    const load = () => {
+      fetchLadderLive(platform, queueInfo.api, ctrl.signal)
+        .then((result) => {
+          setLiveState({ key, live: new Map(result.live.map((l) => [l.puuid, l.gameStartAt])) });
+          schedule(Math.max(result.retryInMs, 3_000));
+        })
+        .catch((err) => {
+          if ((err as Error).name === "AbortError") return;
+          schedule(30_000);
+        });
+    };
+    load();
+    return () => {
+      ctrl.abort();
+      window.clearTimeout(timer);
+    };
+  }, [key, hasData]);
 
   const rows = useMemo(() => {
     if (!data) return [];
@@ -124,6 +164,12 @@ export function RankingPage({
           <p className="panel-label" id="ranking-table-title">
             {data ? `${total} Desafiantes` : "Desafiantes"}
             {data && <span className="muted"> · atualizado {timeAgo(data.fetchedAt)}</span>}
+            {live && live.size > 0 && (
+              <span className="muted">
+                {" "}
+                · {live.size} em partida
+              </span>
+            )}
           </p>
           <label className="ranking-filter">
             <span className="sr-only">Filtrar por nome</span>
@@ -197,7 +243,17 @@ export function RankingPage({
                   ))
                 : rows.map((e, i) => (
                     <tr key={e.puuid} className={`ranking-row ${e.rank <= 3 ? "is-top" : ""}`} style={stagger(i)}>
-                      <td className="ranking-pos">{e.rank}</td>
+                      <td className="ranking-pos">
+                        {e.rank}
+                        {live?.has(e.puuid) && (
+                          <span
+                            className="live-dot ranking-pos-live"
+                            role="img"
+                            aria-label="Em partida"
+                            title={liveTitle(live.get(e.puuid) ?? null)}
+                          />
+                        )}
+                      </td>
                       <td className="ranking-player">
                         {e.riotId ? (
                           <a
@@ -213,6 +269,12 @@ export function RankingPage({
                           </a>
                         ) : (
                           <span className="skel-block t-skel-skeleton is-pulsing ranking-skel-line ranking-name-skel" aria-label="Carregando nome" />
+                        )}
+                        {live?.has(e.puuid) && (
+                          <span className="ranking-live" title={liveTitle(live.get(e.puuid) ?? null)}>
+                            <span className="live-dot" aria-hidden="true" />
+                            Em partida
+                          </span>
                         )}
                         {e.hotStreak && (
                           <span className="ranking-streak" title="3 ou mais vitórias seguidas">

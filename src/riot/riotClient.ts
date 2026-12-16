@@ -501,13 +501,18 @@ export class RiotClient {
 
   // Partida em andamento, ou null se o jogador nao esta jogando agora
   // (a Riot responde 404 nesse caso).
-  async getActiveGame(platform: string, puuid: string): Promise<RiotActiveGameDto | null> {
+  async getActiveGame(
+    platform: string,
+    puuid: string,
+    opts: { noRetry?: boolean } = {}
+  ): Promise<RiotActiveGameDto | null> {
     this.routing(platform);
     try {
       return await this.request<RiotActiveGameDto>(
         platform,
         `/lol/spectator/v5/active-games/by-summoner/${encodeURIComponent(puuid)}`,
-        "Partida ao vivo"
+        "Partida ao vivo",
+        opts.noRetry
       );
     } catch (err) {
       if (err instanceof RiotNotFoundError) return null;

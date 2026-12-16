@@ -169,6 +169,15 @@ model LolRiotName {
   updatedAt DateTime @updatedAt
 }
 
+// Quem do ranking esta em partida agora. Conferido aos poucos (Spectator-V5,
+// uma chamada por jogador); gameId null: nao estava jogando na ultima conferida.
+model LolLiveStatus {
+  puuid       String    @id
+  gameId      String?
+  gameStartAt DateTime?
+  checkedAt   DateTime
+}
+
 // Coleta de builds: quando as partidas de cada Desafiante foram conferidas
 // pela ultima vez (a proxima coleta pede so as partidas depois disso).
 model LolCollectCursor {
