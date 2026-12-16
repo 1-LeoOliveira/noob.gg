@@ -128,14 +128,13 @@ export function AppPage() {
         </div>
       </header>
 
-      {/* Video de 46 s gravado com as telas reais do app (desktop/video). */}
+      {/* Video de 46 s gravado com as telas reais do app, com efeitos sonoros (desktop/video). */}
       <video
         className="app-video reveal"
         style={stagger(4)}
         src="/app-demo.mp4"
         poster="/app-demo.jpg"
         controls
-        muted
         playsInline
         preload="metadata"
         width={1920}

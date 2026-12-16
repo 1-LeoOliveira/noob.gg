@@ -2,6 +2,7 @@
 //
 //   node video/render.mjs --out ../lol-web/public/app-demo.mp4
 //   node video/render.mjs --stills 5,12,22 --shots <pasta>   (fotos para conferir)
+//   node video/sfx.mjs --in ../lol-web/public/app-demo.mp4   (depois: poe os efeitos sonoros)
 //
 // Sobe um servidor local com o ui-dist (as telas reais do app) e a pagina do
 // video, abre o Chrome sem janela, injeta o relogio virtual (shim.js) e pede
