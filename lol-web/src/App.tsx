@@ -3,6 +3,7 @@ import {
   ApiError,
   EncountersResult,
   fetchEncounters,
+  MAX_HISTORY,
   PAGE_SIZE,
   searchPlayer,
   SearchResult,
@@ -641,6 +642,9 @@ export function App() {
                         {loadingMore && <MatrixLoader variant="scan" rounded={false} />}
                         {loadingMore ? "Carregando partidas" : `Carregar mais ${PAGE_SIZE} partidas`}
                       </button>
+                    )}
+                    {!shownPlayer.hasMore && shownPlayer.matches.length >= MAX_HISTORY && (
+                      <p className="muted small history-cap">O histórico mostra as últimas {MAX_HISTORY} partidas.</p>
                     )}
                   </>
                 )}

@@ -9,8 +9,21 @@ const db = vi.hoisted(() => {
   };
   const prisma = {
     lolMatch: {
-      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
-        where.id.in.filter((id) => state.matches.has(id)).map((id) => ({ id })),
+      findMany: async ({
+        where,
+        select,
+      }: {
+        where: { id: { in: string[] } };
+        select: { participants?: { where: { puuid: string } } };
+      }) =>
+        where.id.in
+          .filter((id) => state.matches.has(id))
+          .map((id) => {
+            const wanted = select.participants?.where.puuid;
+            if (!wanted) return { id };
+            const all = state.matches.get(id)!.participants as { puuid: string }[];
+            return { id, participants: all.filter((p) => p.puuid === wanted) };
+          }),
       createMany: async ({ data }: { data: { id: string }[] }) => {
         let count = 0;
         for (const m of data) {
@@ -23,6 +36,10 @@ const db = vi.hoisted(() => {
       },
     },
     lolParticipant: {
+      deleteMany: async ({ where }: { where: { matchId: { in: string[] } } }) => {
+        for (const id of where.matchId.in) state.matches.get(id)!.participants.length = 0;
+        return { count: 0 };
+      },
       createMany: async ({ data }: { data: { matchId: string }[] }) => {
         for (const p of data) state.matches.get(p.matchId)?.participants.push(p);
         return { count: data.length };
@@ -41,7 +58,7 @@ const db = vi.hoisted(() => {
 
 vi.mock("../db", () => ({ prisma: db.prisma }));
 
-import { syncLolAccount } from "./lolService";
+import { storeMissingMatches, syncLolAccount } from "./lolService";
 import { RiotAuthError, RiotClient, RiotNotFoundError } from "../riot/riotClient";
 import { fakeMatch, fakeParticipant } from "../riot/testFixtures";
 
@@ -127,8 +144,8 @@ describe("syncLolAccount", () => {
   });
 
   it("only downloads matches that are not stored yet", async () => {
-    db.state.matches.set("BR1_1", { participants: [] });
-    db.state.matches.set("BR1_2", { participants: [] });
+    db.state.matches.set("BR1_1", { participants: [{ matchId: "BR1_1", puuid: "p1" }] });
+    db.state.matches.set("BR1_2", { participants: [{ matchId: "BR1_2", puuid: "p1" }] });
     const { client, fetched } = fakeClient(["BR1_3", "BR1_2", "BR1_1"]);
 
     const { newMatches } = await syncLolAccount(account({ puuid: "p1" }), client);
@@ -204,5 +221,27 @@ describe("mapActiveGame", () => {
       secondaryStyleId: 8400,
       bot: false,
     });
+  });
+});
+
+describe("storeMissingMatches", () => {
+  it("downloads again a stored match saved with another key's PUUIDs", async () => {
+    // Salva com a chave antiga: o jogador era "old1".
+    db.state.matches.set("BR1_1", { participants: [{ matchId: "BR1_1", puuid: "old1" }] });
+    db.state.matches.set("BR1_2", { participants: [{ matchId: "BR1_2", puuid: "p1" }] });
+    const { client, fetched } = fakeClient(["BR1_1", "BR1_2"]);
+
+    await storeMissingMatches(client, "br1", ["BR1_1", "BR1_2"], { puuid: "p1" });
+
+    expect(fetched).toEqual(["BR1_1"]);
+    const players = db.state.matches.get("BR1_1")!.participants as { puuid: string }[];
+    expect(players.map((p) => p.puuid)).toEqual(["p1", "p2"]);
+  });
+
+  it("keeps stored matches as they are without a PUUID", async () => {
+    db.state.matches.set("BR1_1", { participants: [{ matchId: "BR1_1", puuid: "old1" }] });
+    const { client, fetched } = fakeClient(["BR1_1"]);
+    await storeMissingMatches(client, "br1", ["BR1_1"]);
+    expect(fetched).toEqual([]);
   });
 });

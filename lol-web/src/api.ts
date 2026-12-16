@@ -110,6 +110,8 @@ export class ApiError extends Error {
 }
 
 export const PAGE_SIZE = 10;
+// O servidor so devolve as ultimas 30 partidas de cada jogador.
+export const MAX_HISTORY = 30;
 
 export async function searchPlayer(
   riotId: string,

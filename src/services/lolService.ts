@@ -182,21 +182,18 @@ function buildMatchList(rows: ParticipantWithMatch[]) {
 
 // --------------------------------------------------------------- Coleta
 
-// Baixa da Riot so as partidas da lista que ainda nao estao no banco. O banco
-// funciona como cache: uma partida ja salva nunca e pedida de novo.
+// A Riot criptografa o PUUID de um jeito para cada chave. Depois de trocar a
+// chave, as partidas salvas ainda tem os PUUIDs antigos: o jogador pesquisado
+// nao aparece nelas. Com `puuid`, uma partida salva sem esse jogador conta
+// como desatualizada e e baixada de novo, com os jogadores regravados.
 export async function storeMissingMatches(
   client: RiotClient,
   platform: string,
   ids: string[],
-  opts: { collected?: boolean } = {}
+  opts: { collected?: boolean; puuid?: string } = {}
 ) {
   if (ids.length === 0) return 0;
-  const existing = await prisma.lolMatch.findMany({
-    where: { id: { in: ids } },
-    select: { id: true },
-  });
-  const known = new Set(existing.map((m) => m.id));
-  const missing = ids.filter((id) => !known.has(id));
+  const { missing, stale } = await findMissingMatches(ids, opts.puuid);
   if (missing.length === 0) return 0;
 
   // Pede todas ao mesmo tempo; o limitador do cliente segura o ritmo dentro
@@ -220,7 +217,10 @@ export async function storeMissingMatches(
   // Grava tudo em duas consultas, numa transacao: a partida so entra junto
   // com os 10 jogadores. skipDuplicates cobre outra busca ou conta
   // acompanhada que tenha salvo a mesma partida no meio do caminho.
-  const [created] = await prisma.$transaction([
+  // Uma partida desatualizada troca os jogadores inteiros na mesma transacao.
+  const restored = matches.filter((m) => stale.has(m.id)).map((m) => m.id);
+  const results = await prisma.$transaction([
+    ...(restored.length > 0 ? [prisma.lolParticipant.deleteMany({ where: { matchId: { in: restored } } })] : []),
     prisma.lolMatch.createMany({
       data: matches.map(({ participants: _participants, ...match }) => ({
         ...match,
@@ -233,7 +233,26 @@ export async function storeMissingMatches(
       skipDuplicates: true,
     }),
   ]);
-  return created.count;
+  return results[results.length - 2].count;
+}
+
+// Quais partidas da lista faltam no banco. Com `puuid`, tambem as salvas em
+// que esse jogador nao aparece (PUUID de outra chave): essas vem em `stale`.
+export async function findMissingMatches(ids: string[], puuid?: string) {
+  if (ids.length === 0) return { missing: [] as string[], stale: new Set<string>() };
+  const existing = puuid
+    ? await prisma.lolMatch.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, participants: { where: { puuid }, select: { id: true } } },
+      })
+    : await prisma.lolMatch.findMany({ where: { id: { in: ids } }, select: { id: true } });
+  const known = new Set<string>();
+  const stale = new Set<string>();
+  for (const m of existing as { id: string; participants?: unknown[] }[]) {
+    if (puuid && m.participants && m.participants.length === 0) stale.add(m.id);
+    else known.add(m.id);
+  }
+  return { missing: ids.filter((id) => !known.has(id)), stale };
 }
 
 // Busca na Riot o que mudou desde a ultima coleta e salva no banco. So o
@@ -254,7 +273,7 @@ export async function syncLolAccount(account: LolAccount, client: RiotClient = g
     const leagues = await client.getLeagueEntriesByPuuid(platform, puuid);
     const ids = await client.getMatchIds(platform, puuid, { count: matchesPerSync() });
 
-    const newMatches = await storeMissingMatches(client, platform, ids);
+    const newMatches = await storeMissingMatches(client, platform, ids, { puuid });
 
     const updated = await prisma.lolAccount.update({
       where: { id: account.id },
@@ -463,11 +482,16 @@ export interface SearchQuery {
 // hora, guarda no banco as partidas que faltam e devolve tudo pronto para a
 // tela. Uma busca repetida gasta so 4 requisicoes (conta, nivel, elo e lista
 // de partidas), porque as partidas ja vem do banco.
+export const MAX_HISTORY = 30;
+
 export async function searchPlayer(rawRiotId: string, platform: string, query: SearchQuery) {
   const riotId = parseOrThrow(rawRiotId);
   const plat = platform.trim().toLowerCase();
   if (!isValidPlatform(plat)) throw new InvalidPlatformError(platform);
 
+  // O historico mostra so as ultimas MAX_HISTORY partidas: menos chamadas a
+  // Riot por pesquisa.
+  const count = Math.max(0, Math.min(query.count, MAX_HISTORY - query.start));
   const client = getRiotClient();
   const account = await client.getAccountByRiotId(plat, riotId);
   const [summoner, leagues, masteries, ids] = await Promise.all([
@@ -478,14 +502,12 @@ export async function searchPlayer(rawRiotId: string, platform: string, query: S
       log.warn("Nao foi possivel buscar a maestria", { error: (err as Error).message });
       return [];
     }),
-    client.getMatchIds(plat, account.puuid, {
-      start: query.start,
-      count: query.count,
-      queue: query.queue,
-    }),
+    count > 0
+      ? client.getMatchIds(plat, account.puuid, { start: query.start, count, queue: query.queue })
+      : Promise.resolve([] as string[]),
   ]);
 
-  await storeMissingMatches(client, plat, ids);
+  await storeMissingMatches(client, plat, ids, { puuid: account.puuid });
 
   const rows = await prisma.lolParticipant.findMany({
     where: { puuid: account.puuid, matchId: { in: ids } },
@@ -511,8 +533,8 @@ export async function searchPlayer(rawRiotId: string, platform: string, query: S
       })),
     },
     ...buildMatchList(rows),
-    // A Riot devolveu a pagina cheia: provavelmente ha mais partidas.
-    hasMore: ids.length === query.count,
+    // A Riot devolveu a pagina cheia e ainda cabe outra: provavelmente ha mais.
+    hasMore: count > 0 && ids.length === count && query.start + count < MAX_HISTORY,
   };
 }
 

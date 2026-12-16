@@ -4262,3 +4262,8 @@ a.patch-chip:hover {
     transition: none;
   }
 }
+
+.history-cap {
+  margin-top: 12px;
+  text-align: center;
+}

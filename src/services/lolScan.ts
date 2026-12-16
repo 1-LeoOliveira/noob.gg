@@ -1,7 +1,6 @@
-import { prisma } from "../db";
 import { getRiotClient, RiotClient, RiotRateLimitError } from "../riot/riotClient";
 import { log } from "../utils/logger";
-import { storeMissingMatches } from "./lolService";
+import { findMissingMatches, storeMissingMatches } from "./lolService";
 
 // Analise de historico: baixa em segundo plano as partidas mais antigas de um
 // jogador, para o "ja joguei com esse cara?" enxergar mais longe que as
@@ -86,19 +85,14 @@ export async function runScan(status: ScanStatus, client: RiotClient, sleep: Sle
       await sleep(interval);
     }
 
-    const existing = await prisma.lolMatch.findMany({
-      where: { id: { in: ids } },
-      select: { id: true },
-    });
-    const known = new Set(existing.map((m) => m.id));
-    const missing = ids.filter((id) => !known.has(id));
+    const { missing } = await findMissingMatches(ids, status.puuid);
     status.missing = missing.length;
     status.phase = "downloading";
 
     for (let i = 0; i < missing.length; i += CHUNK) {
       const chunk = missing.slice(i, i + CHUNK);
       const began = Date.now();
-      await storeMissingMatches(client, status.platform, chunk);
+      await storeMissingMatches(client, status.platform, chunk, { puuid: status.puuid });
       status.downloaded += chunk.length;
       // Segura o ritmo medio abaixo do limite da chave.
       const wait = interval * chunk.length - (Date.now() - began);
@@ -161,9 +155,7 @@ export async function scanStep(
     }
     status.listed = ids.length;
 
-    const existing = await prisma.lolMatch.findMany({ where: { id: { in: ids } }, select: { id: true } });
-    const known = new Set(existing.map((m) => m.id));
-    const missing = ids.filter((id) => !known.has(id));
+    const { missing } = await findMissingMatches(ids, puuid);
     status.missing = missing.length;
 
     let i = 0;
@@ -174,7 +166,7 @@ export async function scanStep(
         break;
       }
       const chunk = missing.slice(i, i + Math.min(STEP_CHUNK, free));
-      await storeMissingMatches(client, platform, chunk);
+      await storeMissingMatches(client, platform, chunk, { puuid });
       i += chunk.length;
       status.downloaded = i;
     }
