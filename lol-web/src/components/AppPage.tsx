@@ -128,6 +128,21 @@ export function AppPage() {
         </div>
       </header>
 
+      {/* Video de 46 s gravado com as telas reais do app (desktop/video). */}
+      <video
+        className="app-video reveal"
+        style={stagger(4)}
+        src="/app-demo.mp4"
+        poster="/app-demo.jpg"
+        controls
+        muted
+        playsInline
+        preload="metadata"
+        width={1920}
+        height={1080}
+        aria-label="Vídeo: como parear o celular, aceitar a partida, banir, escolher o campeão e ajustar runas e feitiços"
+      />
+
       <section className="app-section" aria-labelledby="app-passos">
         <h2 id="app-passos" className="app-h2 reveal" style={stagger(4)}>
           Como usar

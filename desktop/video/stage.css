@@ -1,0 +1,416 @@
+:root {
+  --bg: #0d0e10;
+  --ink: #ededee;
+  --muted: #8d9097;
+  --accent: #6f9cff;
+  --accept: #2fbf8a;
+  --line: #25272c;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.bg {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(900px 700px at 8% 12%, rgba(111, 156, 255, 0.1), transparent 70%),
+    radial-gradient(900px 800px at 92% 90%, rgba(47, 191, 138, 0.07), transparent 70%);
+}
+
+/* --------------------------------------------------------------- Abertura */
+
+.intro {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  text-align: center;
+  gap: 18px;
+}
+
+.intro-logo {
+  width: 260px;
+  height: auto;
+  margin-bottom: 18px;
+}
+
+.intro-eyebrow {
+  margin: 0;
+  color: var(--accent);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.intro-title {
+  margin: 0;
+  max-width: 1200px;
+  font-size: 76px;
+  line-height: 1.05;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+}
+
+.brand {
+  position: absolute;
+  left: 140px;
+  top: 92px;
+  width: 150px;
+  height: auto;
+}
+
+/* ---------------------------------------------------------------- Legendas */
+
+.captions {
+  position: absolute;
+  left: 140px;
+  top: 0;
+  bottom: 0;
+  width: 640px;
+}
+
+.cap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.cap-n {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 28px;
+  border-radius: 999px;
+  background: rgba(111, 156, 255, 0.14);
+  color: var(--accent);
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.cap h2 {
+  margin: 0 0 22px;
+  font-size: 64px;
+  line-height: 1.05;
+  font-weight: 750;
+  letter-spacing: -0.025em;
+}
+
+.cap p {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 27px;
+  line-height: 1.45;
+}
+
+.cap p b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.cap .url {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 14px 26px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 30px;
+  font-weight: 700;
+}
+
+.steps {
+  position: absolute;
+  left: 140px;
+  bottom: 96px;
+  display: flex;
+  gap: 10px;
+}
+
+.steps i {
+  position: relative;
+  width: 72px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.steps i b {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform-origin: left;
+}
+
+/* ------------------------------------------------------------ Janela do PC */
+
+.win {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 440px;
+  border: 1px solid #2c2f35;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0d0e10;
+  box-shadow: 0 40px 90px rgba(0, 0, 0, 0.55);
+  transform-origin: 0 0;
+}
+
+.win-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 0 0 12px;
+  background: #16171a;
+  border-bottom: 1px solid #25272c;
+  font-size: 13px;
+  color: #c9cbd0;
+}
+
+.win-bar img {
+  width: 16px;
+  height: 16px;
+}
+
+.win-ctl {
+  display: flex;
+  margin-left: auto;
+  height: 100%;
+}
+
+.win-ctl b {
+  position: relative;
+  width: 44px;
+  height: 100%;
+}
+
+.win-ctl b::before {
+  content: "";
+  position: absolute;
+  left: 17px;
+  top: 16px;
+  width: 10px;
+  height: 1px;
+  background: #c9cbd0;
+}
+
+.win-ctl b.sq::before {
+  top: 12px;
+  height: 10px;
+  background: none;
+  border: 1px solid #c9cbd0;
+}
+
+.win-ctl b.x::before,
+.win-ctl b.x::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  width: 12px;
+  height: 1px;
+  background: #c9cbd0;
+  transform: rotate(45deg);
+}
+
+.win-ctl b.x::after {
+  transform: rotate(-45deg);
+}
+
+.win iframe,
+.phone iframe {
+  display: block;
+  border: 0;
+  background: #0d0e10;
+}
+
+/* ----------------------------------------------------------------- Celular */
+
+.phone {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 12px;
+  border-radius: 58px;
+  background: #050506;
+  border: 1px solid #2f3238;
+  box-shadow: 0 50px 110px rgba(0, 0, 0, 0.6), inset 0 0 0 2px #15161a;
+  transform-origin: 0 0;
+}
+
+.phone-screen {
+  position: relative;
+  width: 390px;
+  height: 844px;
+  border-radius: 46px;
+  overflow: hidden;
+}
+
+.phone-notch {
+  position: absolute;
+  left: 50%;
+  top: 24px;
+  width: 112px;
+  height: 32px;
+  margin-left: -56px;
+  border-radius: 999px;
+  background: #000;
+}
+
+/* Camera lendo o QR code */
+.cam {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #0a0b0c;
+}
+
+.cam-feed {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(260px 200px at 50% 46%, rgba(255, 255, 255, 0.07), transparent 70%),
+    linear-gradient(180deg, #121316, #08090a);
+}
+
+.cam-target {
+  position: relative;
+  width: 250px;
+  height: 250px;
+  display: grid;
+  place-items: center;
+}
+
+.cam-target img {
+  width: 196px;
+  height: 196px;
+  border-radius: 8px;
+  filter: brightness(0.94);
+}
+
+.cam-target .c {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  border: 4px solid #fff;
+}
+
+.c.tl {
+  left: 0;
+  top: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-radius: 14px 0 0 0;
+}
+.c.tr {
+  right: 0;
+  top: 0;
+  border-left: 0;
+  border-bottom: 0;
+  border-radius: 0 14px 0 0;
+}
+.c.bl {
+  left: 0;
+  bottom: 0;
+  border-right: 0;
+  border-top: 0;
+  border-radius: 0 0 0 14px;
+}
+.c.br {
+  right: 0;
+  bottom: 0;
+  border-left: 0;
+  border-top: 0;
+  border-radius: 0 0 14px 0;
+}
+
+.cam-line {
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  height: 2px;
+  background: var(--accept);
+  box-shadow: 0 0 14px var(--accept);
+}
+
+.cam-chip {
+  position: absolute;
+  left: 50%;
+  bottom: 150px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px 12px 12px;
+  border-radius: 999px;
+  background: rgba(240, 241, 243, 0.96);
+  color: #111;
+  white-space: nowrap;
+}
+
+.cam-chip img {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+
+.cam-chip span {
+  display: grid;
+  font-size: 15px;
+  line-height: 1.25;
+}
+
+.cam-chip small {
+  color: #555;
+  font-size: 13px;
+}
+
+/* --------------------------------------------------------------- Detalhes */
+
+.qr-ring {
+  position: absolute;
+  border: 3px solid var(--accept);
+  border-radius: 14px;
+  box-shadow: 0 0 0 6px rgba(47, 191, 138, 0.18);
+  opacity: 0;
+}
+
+.tap {
+  position: absolute;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tap span {
+  position: absolute;
+  left: -28px;
+  top: -28px;
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.32);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.4);
+}

@@ -4175,6 +4175,17 @@ a.patch-chip:hover {
   transform: translateY(2px);
 }
 
+.app-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  margin-top: 36px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #0d0e10;
+}
+
 .app-section {
   margin-top: 48px;
 }
