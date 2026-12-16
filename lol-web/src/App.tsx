@@ -16,6 +16,7 @@ import { MatrixLoader, SearchStatus } from "./components/Loader";
 import { Toast, ToastData } from "./components/Toast";
 import { RankingPage, RankingQueue } from "./components/RankingPage";
 import { BuildsHome, ChampionBuildPage } from "./components/BuildsPage";
+import { AppPage } from "./components/AppPage";
 import { showSystemNotification, useLiveWatch } from "./useLiveWatch";
 import { MasteryPanel } from "./components/MasteryPanel";
 import { MatchRow } from "./components/MatchRow";
@@ -112,6 +113,11 @@ function writeBuildsUrl(v: BuildsView, replace = false) {
   else window.history.pushState(null, "", `?${sp}`);
 }
 
+// ?pagina=app - download e tutorial do app para PC.
+function readApp() {
+  return new URLSearchParams(window.location.search).get("pagina") === "app";
+}
+
 // ------------------------------------------------- Pesquisas recentes
 
 const RECENT_KEY = "lol-web:recentes";
@@ -149,6 +155,7 @@ export function App() {
   const [query, setQuery] = useState<Query | null>(readUrl);
   const [ranking, setRanking] = useState<RankingView | null>(readRanking);
   const [builds, setBuilds] = useState<BuildsView | null>(readBuilds);
+  const [appPage, setAppPage] = useState(readApp);
   const [data, setData] = useState<SearchResult | null>(null);
   // Qual pesquisa (como foi digitada) trouxe `data`. Sem isso, um nome
   // digitado diferente do oficial deixava o esqueleto na tela para sempre.
@@ -170,6 +177,7 @@ export function App() {
     setQuery(q);
     setRanking(null);
     setBuilds(null);
+    setAppPage(false);
     window.scrollTo({ top: 0 });
   }, []);
 
@@ -178,6 +186,7 @@ export function App() {
     writeRankingUrl(r, replace);
     setRanking(r);
     setBuilds(null);
+    setAppPage(false);
     setQuery(null);
     if (!replace) window.scrollTo({ top: 0 });
   }, []);
@@ -186,6 +195,7 @@ export function App() {
     writeBuildsUrl(v, replace);
     setBuilds(v);
     setRanking(null);
+    setAppPage(false);
     setQuery(null);
     if (!replace) window.scrollTo({ top: 0 });
   }, []);
@@ -199,6 +209,30 @@ export function App() {
         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
         e.preventDefault();
         openBuilds({ platform: builds?.platform ?? "all" });
+      }}
+    >
+      {label}
+    </a>
+  );
+
+  const openApp = useCallback(() => {
+    window.history.pushState(null, "", "?pagina=app");
+    setAppPage(true);
+    setRanking(null);
+    setBuilds(null);
+    setQuery(null);
+    window.scrollTo({ top: 0 });
+  }, []);
+
+  const appLink = (label: string, className: string) => (
+    <a
+      className={className}
+      href="?pagina=app"
+      aria-current={appPage ? "page" : undefined}
+      onClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        openApp();
       }}
     >
       {label}
@@ -221,14 +255,15 @@ export function App() {
   );
 
   useEffect(() => {
-    if (!query && !ranking && !builds) document.title = "noob.gg · Histórico de partidas de LoL";
-  }, [query, ranking, builds]);
+    if (!query && !ranking && !builds && !appPage) document.title = "noob.gg · Histórico de partidas de LoL";
+  }, [query, ranking, builds, appPage]);
 
   useEffect(() => {
     const onPop = () => {
       setQuery(readUrl());
       setRanking(readRanking());
       setBuilds(readBuilds());
+      setAppPage(readApp());
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
@@ -373,12 +408,24 @@ export function App() {
         <nav className="topbar-nav" aria-label="Páginas">
           {rankingLink("Ranking", "topbar-link")}
           {buildsLink("Builds", "topbar-link")}
+          {appLink("App para PC", "topbar-link")}
         </nav>
         <SearchForm initial={query ?? undefined} busy={loading} onSearch={(t) => go({ ...t })} />
       </div>
       <span className={`top-progress ${loading ? "is-active" : ""}`} aria-hidden="true" />
     </header>
   );
+
+  if (appPage) {
+    return (
+      <div className="page">
+        {topbar}
+        <main className="wrap" id="conteudo">
+          <AppPage />
+        </main>
+      </div>
+    );
+  }
 
   if (builds) {
     return (
@@ -453,6 +500,7 @@ export function App() {
           <p className="home-links reveal" style={stagger(5)}>
             {rankingLink("Ranking dos Desafiantes", "home-link")}
             {buildsLink("Builds dos Desafiantes", "home-link")}
+            {appLink("App para PC", "home-link")}
           </p>
           {recent.length > 0 && (
             <div className="recent reveal" style={stagger(6)}>

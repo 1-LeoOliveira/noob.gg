@@ -27,7 +27,7 @@
       "icon": "assets/icon-256.png"
     },
     "portable": {
-      "artifactName": "noobgg-${version}.exe"
+      "artifactName": "noobgg.exe"
     },
     "directories": {
       "output": "release"
